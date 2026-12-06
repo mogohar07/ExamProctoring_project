@@ -48,12 +48,13 @@ public sealed class AccountStatusRequestValidatorTests
             "The reason must be at most 500 characters.");
     }
 
+    // U-10: the Admin reset endpoint answers with a message and the link's expiry only; it has no password or link field.
     [Fact]
-    public void TemporaryPasswordResponse_DoesNotPrintThePassword()
+    public void PasswordResetEmailResponse_HasNoPasswordOrLink()
     {
-        var response = new TemporaryPasswordResponse("Secret-Temp-42", DateTimeOffset.UtcNow);
+        var names = typeof(PasswordResetEmailResponse).GetProperties().Select(p => p.Name).ToArray();
 
-        Assert.DoesNotContain("Secret-Temp-42", response.ToString());
+        Assert.Equal(["Message", "LinkExpiresAt"], names);
     }
 
     private static void AssertReasonFails(FluentValidation.Results.ValidationResult result, string message)

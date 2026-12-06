@@ -42,6 +42,8 @@ public sealed class ExamSchemaTests(ApiFactory factory)
         [
             GuidColumn("Exams", "Id"),
             GuidColumn("Exams", "InstructorId"),
+            // AddInstructorActivationAndCourseResponsibility (Phase 10, U-21): the current owner.
+            GuidColumn("Exams", "OwnerId"),
             NVarCharColumn("Exams", "Title", ExamFieldLimits.TitleMaxLength, nullable: false),
             NVarCharColumn("Exams", "Description", ExamFieldLimits.DescriptionMaxLength, nullable: true),
             DateTimeOffsetColumn("Exams", "StartsAt", nullable: false),
@@ -52,6 +54,22 @@ public sealed class ExamSchemaTests(ApiFactory factory)
             DateTimeOffsetColumn("Exams", "ResultsPublishedAt", nullable: true),
             DateTimeOffsetColumn("Exams", "AnalysisCompletedAt", nullable: true),
             new() { TableName = "Exams", ColumnName = "RowVersion", TypeName = "timestamp", MaxLength = 8, Precision = 0, Scale = 0, IsNullable = false },
+            // AddAccountsAcademicsAndExamAuthoring: exam settings.
+            new() { TableName = "Exams", ColumnName = "SubjectId", TypeName = "uniqueidentifier", MaxLength = 16, Precision = 0, Scale = 0, IsNullable = true },
+            new() { TableName = "Exams", ColumnName = "PlannedTotalMarks", TypeName = "decimal", MaxLength = 5, Precision = 8, Scale = 2, IsNullable = true },
+            NVarCharColumn("Exams", "Instructions", 4000, nullable: true),
+            new() { TableName = "Exams", ColumnName = "PassMarkPercent", TypeName = "decimal", MaxLength = 5, Precision = 5, Scale = 2, IsNullable = true },
+            BitColumn("Exams", "RandomizeQuestions"),
+            BitColumn("Exams", "RandomizeOptions"),
+            BitColumn("Exams", "AllowBackNavigation"),
+            BitColumn("Exams", "AssignSubjectStudents"),
+            VarCharColumn("Exams", "CreationMethod", 20),
+
+            // AddExamAccessMode.
+            VarCharColumn("Exams", "AccessMode", 30),
+
+            // AddFaceVerification.
+            BitColumn("Exams", "RequireIdentityVerification"),
 
             GuidColumn("Questions", "Id"),
             GuidColumn("Questions", "ExamId"),
@@ -60,6 +78,12 @@ public sealed class ExamSchemaTests(ApiFactory factory)
             NVarCharColumn("Questions", "ModelAnswer", ExamFieldLimits.ModelAnswerMaxLength, nullable: true),
             new() { TableName = "Questions", ColumnName = "Marks", TypeName = "decimal", MaxLength = 5, Precision = 6, Scale = 2, IsNullable = true },
             IntColumn("Questions", "Position"),
+            // AddAccountsAcademicsAndExamAuthoring: code questions.
+            VarCharColumn("Questions", "CodeLanguages", 100),
+            VarCharColumn("Questions", "DefaultLanguage", 20),
+            BitColumn("Questions", "AutoCompletionEnabled"),
+            new() { TableName = "Questions", ColumnName = "StarterCode", TypeName = "nvarchar", MaxLength = -1, Precision = 0, Scale = 0, IsNullable = true },
+            new() { TableName = "Questions", ColumnName = "CodeTimeLimitSeconds", TypeName = "int", MaxLength = 4, Precision = 10, Scale = 0, IsNullable = true },
 
             GuidColumn("QuestionOptions", "Id"),
             GuidColumn("QuestionOptions", "QuestionId"),
@@ -87,8 +111,22 @@ public sealed class ExamSchemaTests(ApiFactory factory)
         ForeignKeyRow[] expected =
         [
             new() { Name = "FK_Exams_AspNetUsers_InstructorId", TableName = "Exams", ReferencedTable = "AspNetUsers", DeleteAction = "NO_ACTION", Columns = "InstructorId" },
+            // AddInstructorActivationAndCourseResponsibility (Phase 10, U-21).
+            new() { Name = "FK_Exams_AspNetUsers_OwnerId", TableName = "Exams", ReferencedTable = "AspNetUsers", DeleteAction = "NO_ACTION", Columns = "OwnerId" },
             new() { Name = "FK_Questions_Exams_ExamId", TableName = "Questions", ReferencedTable = "Exams", DeleteAction = "CASCADE", Columns = "ExamId" },
             new() { Name = "FK_QuestionOptions_Questions_QuestionId", TableName = "QuestionOptions", ReferencedTable = "Questions", DeleteAction = "CASCADE", Columns = "QuestionId" },
+            // AddAccountsAcademicsAndExamAuthoring.
+            new() { Name = "FK_Exams_Subjects_SubjectId", TableName = "Exams", ReferencedTable = "Subjects", DeleteAction = "NO_ACTION", Columns = "SubjectId" },
+            new() { Name = "FK_CodeTestCases_Questions_QuestionId", TableName = "CodeTestCases", ReferencedTable = "Questions", DeleteAction = "CASCADE", Columns = "QuestionId" },
+            new() { Name = "FK_ExamStudentAssignments_Exams_ExamId", TableName = "ExamStudentAssignments", ReferencedTable = "Exams", DeleteAction = "CASCADE", Columns = "ExamId" },
+            new() { Name = "FK_ExamGroupAssignments_Exams_ExamId", TableName = "ExamGroupAssignments", ReferencedTable = "Exams", DeleteAction = "CASCADE", Columns = "ExamId" },
+            // AddExamAttempts: attempts are records, never removed with an exam; an answered question cannot be deleted.
+            new() { Name = "FK_ExamAttempts_Exams_ExamId", TableName = "ExamAttempts", ReferencedTable = "Exams", DeleteAction = "NO_ACTION", Columns = "ExamId" },
+            new() { Name = "FK_AttemptAnswers_Questions_QuestionId", TableName = "AttemptAnswers", ReferencedTable = "Questions", DeleteAction = "NO_ACTION", Columns = "QuestionId" },
+            // AddCodeGradingAndProctoring.
+            new() { Name = "FK_ProctoringConsents_Exams_ExamId", TableName = "ProctoringConsents", ReferencedTable = "Exams", DeleteAction = "NO_ACTION", Columns = "ExamId" },
+            // AddFaceVerification: identity checks go with a deleted (Draft) exam.
+            new() { Name = "FK_IdentityVerifications_Exams_ExamId", TableName = "IdentityVerifications", ReferencedTable = "Exams", DeleteAction = "CASCADE", Columns = "ExamId" },
         ];
 
         Assert.Equal(expected.OrderBy(r => r.Name), actual.OrderBy(r => r.Name));
@@ -110,6 +148,8 @@ public sealed class ExamSchemaTests(ApiFactory factory)
         [
             new() { Name = "PK_Exams", TableName = "Exams", IsUnique = true, IsPrimaryKey = true, Columns = "Id" },
             new() { Name = "IX_Exams_InstructorId_StartsAt", TableName = "Exams", IsUnique = false, IsPrimaryKey = false, Columns = "InstructorId,StartsAt" },
+            new() { Name = "IX_Exams_SubjectId", TableName = "Exams", IsUnique = false, IsPrimaryKey = false, Columns = "SubjectId" },
+            new() { Name = "IX_Exams_OwnerId", TableName = "Exams", IsUnique = false, IsPrimaryKey = false, Columns = "OwnerId" },
             new() { Name = "PK_Questions", TableName = "Questions", IsUnique = true, IsPrimaryKey = true, Columns = "Id" },
             new() { Name = "IX_Questions_ExamId_Position", TableName = "Questions", IsUnique = true, IsPrimaryKey = false, Columns = "ExamId,Position" },
             new() { Name = "PK_QuestionOptions", TableName = "QuestionOptions", IsUnique = true, IsPrimaryKey = true, Columns = "Id" },
@@ -120,7 +160,7 @@ public sealed class ExamSchemaTests(ApiFactory factory)
     }
 
     [Fact]
-    public async Task CheckConstraints_AreExactlyTheApprovedOnes_AndThereAreNoDefaults()
+    public async Task CheckConstraints_AreExactlyTheApprovedOnes_AndDefaultsOnlyTheMigrationNeeds()
     {
         var checks = await QueryAsync<CheckRow>($"""
             SELECT cc.name AS Name, OBJECT_NAME(cc.parent_object_id) AS TableName, cc.definition AS Definition
@@ -128,7 +168,7 @@ public sealed class ExamSchemaTests(ApiFactory factory)
             WHERE OBJECT_NAME(cc.parent_object_id) IN ({ExamTables})
             """);
         var defaults = await QueryAsync<CheckRow>($"""
-            SELECT dc.name AS Name, OBJECT_NAME(dc.parent_object_id) AS TableName, dc.definition AS Definition
+            SELECT COL_NAME(dc.parent_object_id, dc.parent_column_id) AS Name, OBJECT_NAME(dc.parent_object_id) AS TableName, dc.definition AS Definition
             FROM sys.default_constraints dc
             WHERE OBJECT_NAME(dc.parent_object_id) IN ({ExamTables})
             """);
@@ -141,7 +181,14 @@ public sealed class ExamSchemaTests(ApiFactory factory)
         ];
 
         Assert.Equal(expected.OrderBy(r => r.Name), checks.OrderBy(r => r.Name));
-        Assert.Empty(defaults);
+
+        // The only defaults are the ones AddAccountsAcademicsAndExamAuthoring and AddFaceVerification need to add non-null
+        // columns to existing rows; the application always writes these columns itself.
+        Assert.Equal(
+            ["Exams.AllowBackNavigation=(CONVERT([bit],(1)))", "Exams.AssignSubjectStudents=(CONVERT([bit],(0)))", "Exams.RandomizeOptions=(CONVERT([bit],(0)))",
+             "Exams.RandomizeQuestions=(CONVERT([bit],(0)))", "Exams.RequireIdentityVerification=(CONVERT([bit],(0)))",
+             "Questions.AutoCompletionEnabled=(CONVERT([bit],(1)))"],
+            defaults.Select(d => $"{d.TableName}.{d.Name}={d.Definition}").Order());
     }
 
     // ---- Rows the database rejects or accepts ----
@@ -538,6 +585,12 @@ public sealed class ExamSchemaTests(ApiFactory factory)
     // nvarchar(n) stores 2 bytes per character, so max_length is twice the character limit.
     private static ColumnRow NVarCharColumn(string table, string column, int characters, bool nullable) =>
         new() { TableName = table, ColumnName = column, TypeName = "nvarchar", MaxLength = characters * 2, Precision = 0, Scale = 0, IsNullable = nullable };
+
+    private static ColumnRow BitColumn(string table, string column) =>
+        new() { TableName = table, ColumnName = column, TypeName = "bit", MaxLength = 1, Precision = 1, Scale = 0, IsNullable = false };
+
+    private static ColumnRow VarCharColumn(string table, string column, int characters) =>
+        new() { TableName = table, ColumnName = column, TypeName = "varchar", MaxLength = characters, Precision = 0, Scale = 0, IsNullable = true };
 
     private static ColumnRow DateTimeOffsetColumn(string table, string column, bool nullable) =>
         new() { TableName = table, ColumnName = column, TypeName = "datetimeoffset", MaxLength = 10, Precision = 34, Scale = 7, IsNullable = nullable };

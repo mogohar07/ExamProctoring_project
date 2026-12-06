@@ -9,10 +9,7 @@ public sealed record ExamListQuery(string? Status, int? Page, int? PageSize)
     public const int DefaultPageSize = 10;
     public const int MaxPageSize = 100;
 
-    // The status, or null when the value is not one of the status names (numbers are not accepted).
-    internal static ExamStatus? ParseStatus(string value) =>
-        Enum.GetValues<ExamStatus>()
-            .Where(status => string.Equals(status.ToString(), value, StringComparison.OrdinalIgnoreCase))
-            .Select(status => (ExamStatus?)status)
-            .FirstOrDefault();
+    // The status name as clients see it (Draft, Published, Cancelled, Finished), or null when the value is none of them.
+    internal static string? ParseStatus(string value) =>
+        ExamDisplayStatus.All.FirstOrDefault(status => string.Equals(status, value, StringComparison.OrdinalIgnoreCase));
 }

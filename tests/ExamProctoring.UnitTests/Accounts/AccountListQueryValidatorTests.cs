@@ -34,6 +34,8 @@ public sealed class AccountListQueryValidatorTests
     [InlineData("Deactivated")]
     [InlineData("active")]
     [InlineData("DEACTIVATED")]
+    [InlineData("PendingActivation")]
+    [InlineData("pendingactivation")]
     public void Status_ActiveOrDeactivated_InAnyCase_IsValid(string status) =>
         Assert.True(_validator.Validate(new AccountListQuery(null, status, null, null)).IsValid);
 
@@ -43,7 +45,7 @@ public sealed class AccountListQueryValidatorTests
     [InlineData("1")]
     [InlineData("")]
     public void Status_AnythingElse_IsRejected(string status) =>
-        AssertOnlyFieldFails(new AccountListQuery(null, status, null, null), nameof(AccountListQuery.Status), "Status must be Active or Deactivated.");
+        AssertOnlyFieldFails(new AccountListQuery(null, status, null, null), nameof(AccountListQuery.Status), "Status must be Active, Deactivated or PendingActivation.");
 
     [Theory]
     [InlineData(1)]

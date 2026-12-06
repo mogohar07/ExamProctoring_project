@@ -49,7 +49,7 @@ public sealed class QuestionRequestValidatorTests
     [InlineData("1")]
     [InlineData(" Mcq")]
     public void Type_AnythingElse_IsRejected(string type) =>
-        AssertOnlyFieldFails(Mcq() with { Type = type, Options = null }, "Type", "Type must be Mcq or Essay.");
+        AssertOnlyFieldFails(Mcq() with { Type = type, Options = null }, "Type", "Type must be Mcq, Essay or Code.");
 
     [Theory]
     [InlineData(null)]
@@ -127,7 +127,7 @@ public sealed class QuestionRequestValidatorTests
 
         Assert.All(errors, e => Assert.Equal("Options", e.PropertyName));
         Assert.Equal(
-            new[] { "An MCQ question needs at least 2 options.", "An MCQ question needs exactly one correct option." },
+            new[] { "An MCQ question needs at least 2 options.", "An MCQ question needs at least one correct option." },
             errors.Select(e => e.ErrorMessage));
     }
 
@@ -146,14 +146,19 @@ public sealed class QuestionRequestValidatorTests
         Assert.Equal("An MCQ question can have at most 3 options.", error.ErrorMessage);
     }
 
+    [Fact]
+    public void Mcq_WithoutACorrectOption_IsRejected() =>
+        AssertOnlyFieldFails(
+            Mcq() with { Options = [new("Option 1", false), new("Option 2", false)] },
+            "Options", "An MCQ question needs at least one correct option.");
+
+    // Several correct options make a multiple-answer MCQ.
     [Theory]
-    [InlineData(new[] { false, false })]
     [InlineData(new[] { true, true })]
     [InlineData(new[] { true, false, true })]
-    public void Mcq_WithoutExactlyOneCorrectOption_IsRejected(bool[] correct) =>
-        AssertOnlyFieldFails(
-            Mcq() with { Options = [.. correct.Select((isCorrect, i) => new QuestionOptionRequest($"Option {i + 1}", isCorrect))] },
-            "Options", "An MCQ question needs exactly one correct option.");
+    public void Mcq_WithSeveralCorrectOptions_IsValid(bool[] correct) =>
+        Assert.True(_validator.Validate(
+            Mcq() with { Options = [.. correct.Select((isCorrect, i) => new QuestionOptionRequest($"Option {i + 1}", isCorrect))] }).IsValid);
 
     [Fact]
     public void Mcq_OptionWithoutIsCorrect_CountsAsWrong() =>

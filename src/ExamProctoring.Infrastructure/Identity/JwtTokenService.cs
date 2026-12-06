@@ -28,7 +28,7 @@ public sealed class JwtTokenService : ITokenService
         _signingCredentials = new SigningCredentials(JwtTokenValidation.CreateSigningKey(_options), SecurityAlgorithms.HmacSha256);
     }
 
-    public AccessToken CreateAccessToken(ApplicationUser user, string role)
+    public AccessToken CreateAccessToken(ApplicationUser user, string role, string? clientKind = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(role);
         if (string.IsNullOrEmpty(user.Email) || string.IsNullOrEmpty(user.SecurityStamp))
@@ -39,6 +39,18 @@ public sealed class JwtTokenService : ITokenService
         // The token stores whole seconds; the returned expiry is exactly the token's "exp".
         var expiresAt = DateTimeOffset.FromUnixTimeSeconds(issuedAt.AddMinutes(_options.AccessTokenMinutes).ToUnixTimeSeconds());
 
+        var claims = new Dictionary<string, object>
+        {
+            [AuthClaimTypes.Subject] = user.Id.ToString(),
+            [AuthClaimTypes.Email] = user.Email,
+            [AuthClaimTypes.Name] = user.FullName,
+            [AuthClaimTypes.Role] = role,
+            [AuthClaimTypes.SecurityStamp] = user.SecurityStamp,
+            [AuthClaimTypes.TokenId] = Guid.NewGuid().ToString(),
+        };
+        if (clientKind == ClientKinds.Web)
+            claims[AuthClaimTypes.Client] = ClientKinds.Web;
+
         var token = _handler.CreateToken(new SecurityTokenDescriptor
         {
             Issuer = _options.Issuer,
@@ -47,15 +59,7 @@ public sealed class JwtTokenService : ITokenService
             NotBefore = issuedAt.UtcDateTime,
             Expires = expiresAt.UtcDateTime,
             SigningCredentials = _signingCredentials,
-            Claims = new Dictionary<string, object>
-            {
-                [AuthClaimTypes.Subject] = user.Id.ToString(),
-                [AuthClaimTypes.Email] = user.Email,
-                [AuthClaimTypes.Name] = user.FullName,
-                [AuthClaimTypes.Role] = role,
-                [AuthClaimTypes.SecurityStamp] = user.SecurityStamp,
-                [AuthClaimTypes.TokenId] = Guid.NewGuid().ToString(),
-            },
+            Claims = claims,
         });
 
         return new AccessToken(token, expiresAt);

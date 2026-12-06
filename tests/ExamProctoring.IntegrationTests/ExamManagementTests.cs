@@ -29,6 +29,9 @@ public sealed class ExamManagementTests(ApiFactory factory)
     private static readonly string[] ExamFields =
     [
         "id", "title", "description", "startsAt", "durationMinutes", "endsAt", "status", "phase", "warningLimit", "publishedAt",
+        // Exam settings (additive fields).
+        "subjectId", "plannedTotalMarks", "instructions", "passMarkPercent", "randomizeQuestions", "randomizeOptions",
+        "allowBackNavigation", "assignSubjectStudents", "accessMode", "requireIdentityVerification", "creationMethod", "resultsPublishedAt",
     ];
 
     private readonly AuthApi _api = new(factory);
@@ -397,8 +400,8 @@ public sealed class ExamManagementTests(ApiFactory factory)
     }
 
     [Theory]
-    [InlineData("?status=Open", "status", "Status must be Draft, Published or Cancelled.")]
-    [InlineData("?status=1", "status", "Status must be Draft, Published or Cancelled.")]
+    [InlineData("?status=Open", "status", "Status must be Draft, Published, Cancelled or Finished.")]
+    [InlineData("?status=1", "status", "Status must be Draft, Published, Cancelled or Finished.")]
     [InlineData("?page=0", "page", "Page must be 1 or greater.")]
     [InlineData("?page=-3", "page", "Page must be 1 or greater.")]
     [InlineData("?pageSize=0", "pageSize", "Page size must be between 1 and 100.")]

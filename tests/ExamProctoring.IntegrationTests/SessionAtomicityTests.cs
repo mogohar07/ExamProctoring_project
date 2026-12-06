@@ -30,6 +30,7 @@ namespace ExamProctoring.IntegrationTests;
 public sealed class SessionAtomicityTests(ApiFactory factory)
 {
     private const string NewPassword = "Newpassw0rd";
+    private const string ResetPassword = "Resetpassw0rd";
 
     private readonly AuthApi _api = new(factory);
 
@@ -133,23 +134,24 @@ public sealed class SessionAtomicityTests(ApiFactory factory)
     }
 
     [Fact]
-    public async Task TemporaryPasswordDuringALogin_WaitsForIt_AndRevokesTheSessionItCreated()
+    public async Task ResetLinkDuringALogin_WaitsForIt_AndRevokesTheSessionItCreated()
     {
         var admin = await _api.AdminLoginAsync();
         var user = await _api.CreateUserAsync(RoleNames.Instructor);
+        var token = await ResetTokenSentByTheAdminAsync(user, admin.AccessToken);
 
         // A login holds the account lock and has added the first token of its new session, not yet committed.
         await using var login = await HeldTransaction.BeginAsync(factory);
         var newSessionHash = await login.AddRefreshInProgressAsync(user.Id, Guid.NewGuid());
 
-        var issue = _api.PostWithoutBodyAsync($"/api/admin/accounts/{user.Id}/temporary-password", admin.AccessToken);
+        var reset = ResetPasswordAsync(token);
         await login.WaitUntilItBlocksAnotherRequestAsync(factory);
         await login.CommitAsync();
 
-        Assert.Equal(HttpStatusCode.OK, (await issue).StatusCode);
-        var token = Assert.Single(await _api.TokensOfUserAsync(user.Id));
-        Assert.Equal(newSessionHash, token.TokenHash);
-        Assert.Equal(RefreshTokenRevocationReasons.TemporaryPasswordIssued, token.RevokedReason);
+        Assert.True((await reset).IsSuccessStatusCode);
+        var stored = Assert.Single(await _api.TokensOfUserAsync(user.Id));
+        Assert.Equal(newSessionHash, stored.TokenHash);
+        Assert.Equal(RefreshTokenRevocationReasons.PasswordReset, stored.RevokedReason);
     }
 
     [Fact]
@@ -198,70 +200,69 @@ public sealed class SessionAtomicityTests(ApiFactory factory)
         Assert.Single(await _api.TokensOfUserAsync(user.Id), t => t.FamilyId == familyId);
     }
 
-    // ---- Change-password overlapping an admin action, with both real requests in flight ----
+    // ---- Change-password overlapping a reset link (or an admin action), with both real requests in flight ----
     //
     // The test locks one of the user's refresh tokens. The first request takes the account row lock, writes its changes
     // and then stops where it revokes the user's sessions; the second request is started and waits for the account
     // row. Committing the test's transaction lets both finish, in that order.
 
     [Fact]
-    public async Task ChangePasswordDuringATemporaryPassword_Returns401_AndOnlyTheTemporaryPasswordWorks()
+    public async Task ChangePasswordDuringAResetLink_Returns401_AndOnlyTheResetPasswordWorks()
     {
         var admin = await _api.AdminLoginAsync();
         var user = await _api.CreateUserAsync(RoleNames.Student);
         var session = await _api.LoginAsync(user);
+        var token = await ResetTokenSentByTheAdminAsync(user, admin.AccessToken);
 
         await using var hold = await HeldTransaction.BeginAsync(factory);
         await hold.LockRefreshTokenAsync((await _api.TokenRowAsync(session.RefreshToken)).Id);
-        var issue = _api.PostWithoutBodyAsync($"/api/admin/accounts/{user.Id}/temporary-password", admin.AccessToken);
+        var reset = ResetPasswordAsync(token);
         await WaitUntilRequestsAreBlockedAsync(1);
         var change = _api.ChangePasswordAsync(session.AccessToken, Password, NewPassword);
         await WaitUntilRequestsAreBlockedAsync(2);
         await hold.CommitAsync();
 
-        var temporaryPassword = await TemporaryPasswordFromAsync(await issue);
+        Assert.True((await reset).IsSuccessStatusCode);
         await AssertTokenInvalidAsync(await change);
-        var stored = await _api.FindUserAsync(user.Id);
-        Assert.True(stored.MustChangePassword);
-        Assert.Null(stored.PasswordChangedAt);
         var tokens = await _api.TokensOfUserAsync(user.Id);
-        Assert.Equal(RefreshTokenRevocationReasons.TemporaryPasswordIssued, Assert.Single(tokens).RevokedReason);
+        Assert.Equal(RefreshTokenRevocationReasons.PasswordReset, Assert.Single(tokens).RevokedReason);
 
         await AssertProblemAsync(await _api.PostLoginAsync(user.Email!, NewPassword), HttpStatusCode.Unauthorized, ErrorCodes.InvalidCredentials);
         await AssertProblemAsync(await _api.PostLoginAsync(user.Email!, Password), HttpStatusCode.Unauthorized, ErrorCodes.InvalidCredentials);
-        Assert.Equal(HttpStatusCode.OK, (await _api.PostLoginAsync(user.Email!, temporaryPassword)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _api.PostLoginAsync(user.Email!, ResetPassword)).StatusCode);
     }
 
     [Fact]
-    public async Task TemporaryPasswordDuringAChangePassword_WaitsForIt_AndEndsTheNewSession()
+    public async Task ResetLinkDuringAChangePassword_WaitsForIt_AndEndsTheNewSession()
     {
         var admin = await _api.AdminLoginAsync();
         var user = await _api.CreateUserAsync(RoleNames.Student);
         var session = await _api.LoginAsync(user);
+        var token = await ResetTokenSentByTheAdminAsync(user, admin.AccessToken);
 
         await using var hold = await HeldTransaction.BeginAsync(factory);
         await hold.LockRefreshTokenAsync((await _api.TokenRowAsync(session.RefreshToken)).Id);
         var change = _api.ChangePasswordAsync(session.AccessToken, Password, NewPassword);
         await WaitUntilRequestsAreBlockedAsync(1);
-        var issue = _api.PostWithoutBodyAsync($"/api/admin/accounts/{user.Id}/temporary-password", admin.AccessToken);
+        var reset = ResetPasswordAsync(token);
         await WaitUntilRequestsAreBlockedAsync(2);
         await hold.CommitAsync();
 
         var changed = await change;
         Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
         var newSession = await SessionFromAsync(changed);
-        var temporaryPassword = await TemporaryPasswordFromAsync(await issue);
+        Assert.True((await reset).IsSuccessStatusCode);
 
-        // The temporary password came second: it ends the session the password change created.
+        // The reset came second: it ends the session the password change created.
         await AssertTokenInvalidAsync(await _api.GetAsync("/api/auth/me", newSession.AccessToken));
         await AssertTokenInvalidAsync(await _api.RefreshAsync(newSession.RefreshToken));
         var tokens = await _api.TokensOfUserAsync(user.Id);
         Assert.DoesNotContain(tokens, t => t.RevokedAt is null);
-        Assert.Equal(RefreshTokenRevocationReasons.TemporaryPasswordIssued,
+        Assert.Equal(RefreshTokenRevocationReasons.PasswordReset,
             tokens.Single(t => t.TokenHash == Hash(newSession.RefreshToken)).RevokedReason);
 
         await AssertProblemAsync(await _api.PostLoginAsync(user.Email!, NewPassword), HttpStatusCode.Unauthorized, ErrorCodes.InvalidCredentials);
-        Assert.Equal(HttpStatusCode.OK, (await _api.PostLoginAsync(user.Email!, temporaryPassword)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _api.PostLoginAsync(user.Email!, ResetPassword)).StatusCode);
     }
 
     [Fact]
@@ -451,12 +452,16 @@ public sealed class SessionAtomicityTests(ApiFactory factory)
         using var problem = await AssertProblemAsync(response, HttpStatusCode.Unauthorized, ErrorCodes.TokenInvalid);
     }
 
-    private static async Task<string> TemporaryPasswordFromAsync(HttpResponseMessage response)
+    // The single-use token of the reset link an Admin emails to the account owner (U-10).
+    private async Task<string> ResetTokenSentByTheAdminAsync(ApplicationUser user, string adminAccessToken)
     {
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
-        return json.RootElement.GetProperty("temporaryPassword").GetString()!;
+        Assert.Equal(HttpStatusCode.Accepted, (await _api.PostWithoutBodyAsync($"/api/admin/accounts/{user.Id}/password-reset", adminAccessToken)).StatusCode);
+        var body = Assert.Single(factory.Emails.To(user.Email!)).TextBody;
+        return Uri.UnescapeDataString(System.Text.RegularExpressions.Regex.Match(body, @"/reset-password\?token=([A-Za-z0-9_\-%]+)").Groups[1].Value);
     }
+
+    private Task<HttpResponseMessage> ResetPasswordAsync(string token) =>
+        _api.PostJsonAsync("/api/auth/reset-password", new { token, newPassword = ResetPassword, confirmPassword = ResetPassword });
 
     // Returns once the given number of requests in the test database are waiting for a lock, so the requests started
     // so far have each reached the point where they wait and their order is fixed.
@@ -558,7 +563,8 @@ public sealed class SessionAtomicityTests(ApiFactory factory)
     // Lets everything work except creating a refresh token, to fail a password change at its last step.
     private sealed class FailingRefreshTokenService(ITokenService inner) : ITokenService
     {
-        public AccessToken CreateAccessToken(ApplicationUser user, string role) => inner.CreateAccessToken(user, role);
+        public AccessToken CreateAccessToken(ApplicationUser user, string role, string? clientKind = null) =>
+            inner.CreateAccessToken(user, role, clientKind);
 
         public GeneratedRefreshToken CreateRefreshToken() => throw new InvalidOperationException("Injected failure for a test.");
 

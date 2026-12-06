@@ -28,7 +28,9 @@ public sealed class AuthService(
     ITokenService tokenService,
     AccountSessions sessions,
     IClock clock,
+    IClientContext clientContext,
     ICurrentUser currentUser,
+    EmailConfirmationService emailConfirmations,
     ILogger<AuthService> logger)
 {
     // Hash of a random password, verified for unknown emails so that they take as long as a wrong password.
@@ -92,13 +94,14 @@ public sealed class AuthService(
                 FamilyId = Guid.NewGuid(),
                 CreatedAt = now,
                 ExpiresAt = refreshToken.ExpiresAt,
+                ClientKind = NewSessionClientKind(),
             });
             await db.SaveChangesAsync(cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
         }
 
-        return Result<TokenResponse>.Success(CreateTokenResponse(user, role, refreshToken));
+        return Result<TokenResponse>.Success(CreateTokenResponse(user, role, refreshToken, NewSessionClientKind()));
     }
 
     // POST /api/auth/refresh (§6.6). The refresh token is the credential. A valid token is rotated: it is revoked
@@ -155,6 +158,7 @@ public sealed class AuthService(
                 FamilyId = presented.FamilyId,
                 CreatedAt = now,
                 ExpiresAt = refreshToken.ExpiresAt,
+                ClientKind = presented.ClientKind,
             };
             db.RefreshTokens.Add(replacement);
             await db.SaveChangesAsync(cancellationToken);
@@ -185,7 +189,7 @@ public sealed class AuthService(
             await transaction.CommitAsync(cancellationToken);
         }
 
-        return Result<TokenResponse>.Success(CreateTokenResponse(user, role, refreshToken));
+        return Result<TokenResponse>.Success(CreateTokenResponse(user, role, refreshToken, presented.ClientKind));
     }
 
     // POST /api/auth/logout (§6.6, §6.9, D3, D8). Ends one session: every still-active token of the given refresh
@@ -289,6 +293,7 @@ public sealed class AuthService(
                 return await ChangePasswordFailedAsync(user, changed, transaction);
 
             user.MustChangePassword = false;
+            user.UsesInitialPassword = false;
             user.TemporaryPasswordExpiresAt = null;
             user.PasswordChangedAt = now;
             user.AccessFailedCount = 0;
@@ -307,13 +312,14 @@ public sealed class AuthService(
                 FamilyId = Guid.NewGuid(),
                 CreatedAt = now,
                 ExpiresAt = refreshToken.ExpiresAt,
+                ClientKind = NewSessionClientKind(),
             });
             await db.SaveChangesAsync(cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
         }
 
-        return Result<TokenResponse>.Success(CreateTokenResponse(user, role, refreshToken));
+        return Result<TokenResponse>.Success(CreateTokenResponse(user, role, refreshToken, NewSessionClientKind()));
     }
 
     // GET /api/auth/me (§6.9). Read from the database by the token's subject; the role comes from the token,
@@ -325,7 +331,7 @@ public sealed class AuthService(
 
         var me = await db.Users.AsNoTracking()
             .Where(u => u.Id == userId)
-            .Select(u => new MeResponse(u.Id, u.FullName, u.Email!, role, u.MustChangePassword))
+            .Select(u => new MeResponse(u.Id, u.FullName, u.Email!, role, u.MustChangePassword, u.UsesInitialPassword, u.EmailConfirmed))
             .SingleOrDefaultAsync(cancellationToken);
 
         // The account gate has just found this user; this only happens if the account was deleted in between.
@@ -378,6 +384,11 @@ public sealed class AuthService(
                 throw new InvalidOperationException(
                     $"Could not assign the {RoleNames.Student} role: {string.Join(", ", roleAdded.Errors.Select(e => e.Code))}");
             }
+
+            // U-9: the email starts unconfirmed; the confirmation link is queued in the outbox with the account.
+            _ = await emailConfirmations.QueueAsync(user, cancellationToken)
+                ?? throw new InvalidOperationException("A new account cannot have reached the confirmation email limit.");
+            await db.SaveChangesAsync(cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
         }
@@ -497,6 +508,10 @@ public sealed class AuthService(
     // password cannot be used (D7); an admin must issue a new one. Null when the account may receive tokens.
     private static Result<TokenResponse>? AccountStateFailure(ApplicationUser user, DateTimeOffset now)
     {
+        if (user.AccountStatus == AccountStatus.PendingActivation)
+            return TokenRequestFailed(ErrorCodes.AccountPendingActivation,
+                "This account has not been activated yet. Use the activation link that was emailed to you.");
+
         if (user.AccountStatus != AccountStatus.Active)
             return TokenRequestFailed(ErrorCodes.AccountDeactivated, "This account has been deactivated.");
 
@@ -518,9 +533,12 @@ public sealed class AuthService(
             : throw new InvalidOperationException($"User {user.Id} has {roles.Count} roles; exactly one is required.");
     }
 
-    private TokenResponse CreateTokenResponse(ApplicationUser user, string role, GeneratedRefreshToken refreshToken)
+    // A new session is a web session when the request came from an allowed web exam origin.
+    private string? NewSessionClientKind() => clientContext.IsWebExamOrigin ? ClientKinds.Web : null;
+
+    private TokenResponse CreateTokenResponse(ApplicationUser user, string role, GeneratedRefreshToken refreshToken, string? clientKind)
     {
-        var accessToken = tokenService.CreateAccessToken(user, role);
+        var accessToken = tokenService.CreateAccessToken(user, role, clientKind);
 
         return new TokenResponse(
             TokenResponse.BearerTokenType,
@@ -529,6 +547,7 @@ public sealed class AuthService(
             refreshToken.Token,
             refreshToken.ExpiresAt,
             user.MustChangePassword,
+            user.UsesInitialPassword,
             new AuthUserResponse(user.Id, user.FullName, user.Email!, role));
     }
 

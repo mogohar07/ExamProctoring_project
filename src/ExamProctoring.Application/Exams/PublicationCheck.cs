@@ -47,10 +47,20 @@ public static class PublicationCheck
                         return $"{label} needs at least {QuestionRules.MinMcqOptions} options.";
                     if (!QuestionRules.HasAtMostOptions(own, maxMcqOptions))
                         return $"{label} has more options than the current maximum of {maxMcqOptions}.";
-                    if (!QuestionRules.HasExactlyOneCorrectOption(own))
-                        return $"{label} needs exactly one correct option.";
+                    if (!QuestionRules.HasAtLeastOneCorrectOption(own))
+                        return $"{label} needs at least one correct option.";
                     if (!QuestionRules.HasDistinctOptionTexts(own))
                         return $"{label} repeats an option text.";
+                    break;
+
+                case QuestionType.Code:
+                    if (!QuestionRules.HasNoOptions(own))
+                        return $"{label} is a code question and must not have options.";
+                    var languages = QuestionResponse.SplitLanguages(question.CodeLanguages);
+                    if (languages.Count == 0 || !languages.All(CodeLanguages.IsKnown))
+                        return $"{label} needs at least one supported programming language.";
+                    if (question.DefaultLanguage is not null && !languages.Contains(question.DefaultLanguage))
+                        return $"{label} has a default language that is not allowed.";
                     break;
 
                 default:

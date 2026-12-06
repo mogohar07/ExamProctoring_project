@@ -14,7 +14,11 @@ public sealed class AccountListQueryValidator : AbstractValidator<AccountListQue
 
         RuleFor(q => q.Status)
             .Must(status => status is null || AccountListQuery.ParseStatus(status) is not null)
-            .WithMessage("Status must be Active or Deactivated.");
+            .WithMessage("Status must be Active, Deactivated or PendingActivation.");
+
+        RuleFor(q => q.Search)
+            .Must(search => search is null || search.Trim().Length <= AccountListQuery.SearchMaxLength)
+            .WithMessage($"Search must be at most {AccountListQuery.SearchMaxLength} characters.");
 
         RuleFor(q => q.Page)
             .Must(page => page is null or >= 1)

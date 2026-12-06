@@ -15,7 +15,7 @@ using static ExamProctoring.IntegrationTests.TestSupport.AuthApi;
 
 namespace ExamProctoring.IntegrationTests;
 
-// POST /api/admin/instructors (§6.4, D9, D18, D21). The admin is the one seeded at startup (D20).
+// POST /api/admin/instructors (§6.4, D9, D18, D21; TL-A activation in Phase 10). The admin is the one seeded at startup (D20).
 [Collection(ApiCollection.Name)]
 public sealed partial class InstructorCreationTests(ApiFactory factory)
 {
@@ -29,7 +29,7 @@ public sealed partial class InstructorCreationTests(ApiFactory factory)
     // ---- Success ----
 
     [Fact]
-    public async Task Success_Returns201_WithTheTemporaryPasswordOnce_AndStoresTheInstructor()
+    public async Task Success_Returns201_PendingActivation_WithNoPassword_AndEmailsAnActivationLink()
     {
         var admin = await AdminSessionAsync();
         var email = UniqueEmail();
@@ -45,84 +45,87 @@ public sealed partial class InstructorCreationTests(ApiFactory factory)
         using var json = JsonDocument.Parse(body);
         var root = json.RootElement;
         Assert.Equal(
-            new[] { "id", "fullName", "email", "role", "temporaryPassword", "temporaryPasswordExpiresAt" },
+            new[] { "id", "fullName", "email", "role", "accountStatus", "activationLinkExpiresAt", "courseIds" },
             root.EnumerateObject().Select(p => p.Name));
         Assert.Equal("Dr. Mona Hassan", root.GetProperty("fullName").GetString());
         Assert.Equal(email, root.GetProperty("email").GetString());
         Assert.Equal(RoleNames.Instructor, root.GetProperty("role").GetString());
-        Assert.Equal(now.AddHours(72), root.GetProperty("temporaryPasswordExpiresAt").GetDateTimeOffset());
-        var temporaryPassword = root.GetProperty("temporaryPassword").GetString()!;
-        Assert.Matches(TemporaryPasswordFormat(), temporaryPassword);
+        Assert.Equal("PendingActivation", root.GetProperty("accountStatus").GetString());
+        Assert.Equal(now.AddHours(72), root.GetProperty("activationLinkExpiresAt").GetDateTimeOffset());
+        Assert.Equal(0, root.GetProperty("courseIds").GetArrayLength());
 
         var stored = await _api.FindUserAsync(root.GetProperty("id").GetGuid());
         Assert.Equal(email, stored.Email);
         Assert.Equal(email, stored.UserName);
         Assert.Equal("Dr. Mona Hassan", stored.FullName);
-        Assert.Equal(AccountStatus.Active, stored.AccountStatus);
-        Assert.True(stored.MustChangePassword);
-        Assert.Equal(now.AddHours(72), stored.TemporaryPasswordExpiresAt);
+        Assert.Equal(AccountStatus.PendingActivation, stored.AccountStatus);
+        Assert.Null(stored.PasswordHash);
+        Assert.False(stored.MustChangePassword);
+        Assert.Null(stored.TemporaryPasswordExpiresAt);
+        Assert.False(stored.EmailConfirmed);
         Assert.Equal(now, stored.CreatedAt);
         Assert.Equal(await SeedAdminIdAsync(), stored.CreatedById);
         Assert.True(stored.LockoutEnabled);
-
-        // Only the hash is stored, and it matches the password shown once.
-        Assert.NotEqual(temporaryPassword, stored.PasswordHash);
-        Assert.DoesNotContain(stored.PasswordHash!, body);
         Assert.DoesNotContain(stored.SecurityStamp!, body);
+
+        // One activation email, whose token is not in the response.
+        var mail = Assert.Single(factory.Emails.To(email));
+        var token = ActivationLinks.TokenFrom(mail.TextBody);
+        Assert.False(string.IsNullOrEmpty(token));
+        Assert.DoesNotContain(token, body);
+        Assert.DoesNotContain("password:", mail.TextBody, StringComparison.OrdinalIgnoreCase);
         await _api.WithUserManagerAsync(async userManager =>
         {
             var user = (await userManager.FindByIdAsync(stored.Id.ToString()))!;
-            Assert.True(await userManager.CheckPasswordAsync(user, temporaryPassword));
             Assert.Equal(new[] { RoleNames.Instructor }, await userManager.GetRolesAsync(user));
         });
     }
 
     [Fact]
-    public async Task NewInstructor_LogsIn_MustChangeThePassword_ThenHasNormalAccess()
+    public async Task NewInstructor_CannotLogIn_UntilActivated_ThenHasNormalAccess()
     {
         var created = await CreateInstructorAsync(UniqueEmail());
 
-        var login = await _api.PostLoginAsync(created.Email, created.TemporaryPassword);
+        // No password exists yet, so nothing logs in.
+        await AssertProblemAsync(await _api.PostLoginAsync(created.Email, NewPassword), HttpStatusCode.Unauthorized, ErrorCodes.InvalidCredentials);
+
+        var activated = await ActivationLinks.ActivateAsync(_api, ActivationLinks.LatestToken(factory, created.Email), NewPassword);
+        Assert.Equal(HttpStatusCode.NoContent, activated.StatusCode);
+
+        var login = await _api.PostLoginAsync(created.Email, NewPassword);
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
         using (var json = JsonDocument.Parse(await login.Content.ReadAsStringAsync(Ct)))
         {
-            Assert.True(json.RootElement.GetProperty("mustChangePassword").GetBoolean());
+            Assert.False(json.RootElement.GetProperty("mustChangePassword").GetBoolean());
             Assert.Equal(RoleNames.Instructor, json.RootElement.GetProperty("user").GetProperty("role").GetString());
         }
         var session = await SessionFromAsync(login);
-        await AssertProblemAsync(await _api.GetAsync("/test-only/authorization/instructor", session.AccessToken),
-            HttpStatusCode.Forbidden, ErrorCodes.PasswordChangeRequired);
-
-        // The new password must differ from the temporary one.
-        await AssertProblemAsync(await _api.ChangePasswordAsync(session.AccessToken, created.TemporaryPassword, created.TemporaryPassword),
-            HttpStatusCode.BadRequest, ErrorCodes.ValidationFailed);
-
-        var changed = await _api.ChangePasswordAsync(session.AccessToken, created.TemporaryPassword, NewPassword);
-        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
-        var newSession = await SessionFromAsync(changed);
-        Assert.Equal(HttpStatusCode.OK, (await _api.GetAsync("/test-only/authorization/instructor", newSession.AccessToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _api.GetAsync("/test-only/authorization/instructor", session.AccessToken)).StatusCode);
         var stored = await _api.FindUserAsync(created.Id);
+        Assert.Equal(AccountStatus.Active, stored.AccountStatus);
+        Assert.True(stored.EmailConfirmed);
         Assert.False(stored.MustChangePassword);
-        Assert.Null(stored.TemporaryPasswordExpiresAt);
     }
 
     [Fact]
-    public async Task AfterTheConfiguredExpiry_TheTemporaryPasswordNoLongerLogsIn()
+    public async Task AfterTheConfiguredExpiry_TheActivationLinkNoLongerWorks()
     {
         var created = await CreateInstructorAsync(UniqueEmail());
+        var token = ActivationLinks.LatestToken(factory, created.Email);
 
         using (factory.Clock.Advance(TimeSpan.FromHours(72) + TimeSpan.FromMinutes(1)))
         {
-            await AssertProblemAsync(await _api.PostLoginAsync(created.Email, created.TemporaryPassword),
-                HttpStatusCode.Forbidden, ErrorCodes.TemporaryPasswordExpired);
+            await AssertProblemAsync(await ActivationLinks.ActivateAsync(_api, token, NewPassword),
+                HttpStatusCode.BadRequest, ErrorCodes.ActivationTokenExpired);
         }
+        Assert.Equal(AccountStatus.PendingActivation, (await _api.FindUserAsync(created.Id)).AccountStatus);
     }
 
     [Fact]
-    public async Task ExpiryComesFrom_AuthTemporaryPasswordHours()
+    public async Task ExpiryComesFrom_AccountActivationTokenHours()
     {
         var admin = await AdminSessionAsync();
-        await using var host = factory.WithWebHostBuilder(builder => builder.UseSetting("Auth:TemporaryPasswordHours", "24"));
+        await using var host = factory.WithWebHostBuilder(builder => builder.UseSetting("AccountActivation:TokenHours", "24"));
         var client = host.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admin.AccessToken);
         var now = DateTimeOffset.UtcNow.AddSeconds(1);
@@ -133,7 +136,7 @@ public sealed partial class InstructorCreationTests(ApiFactory factory)
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(now.AddHours(24), json.RootElement.GetProperty("temporaryPasswordExpiresAt").GetDateTimeOffset());
+        Assert.Equal(now.AddHours(24), json.RootElement.GetProperty("activationLinkExpiresAt").GetDateTimeOffset());
     }
 
     [Theory]
@@ -150,7 +153,7 @@ public sealed partial class InstructorCreationTests(ApiFactory factory)
     }
 
     [Fact]
-    public async Task ExtraFields_AreIgnored_AndTheAccountIsAlwaysAnInstructor()
+    public async Task ExtraFields_AreIgnored_AndTheAccountIsAlwaysAPendingInstructor()
     {
         var admin = await AdminSessionAsync();
         var email = UniqueEmail();
@@ -161,7 +164,7 @@ public sealed partial class InstructorCreationTests(ApiFactory factory)
             email,
             role = RoleNames.Admin,
             mustChangePassword = false,
-            accountStatus = "Deactivated",
+            accountStatus = "Active",
             createdById = Guid.NewGuid(),
             password = "Chosen-Passw0rd",
         }, admin.AccessToken);
@@ -170,8 +173,8 @@ public sealed partial class InstructorCreationTests(ApiFactory factory)
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
         Assert.Equal(RoleNames.Instructor, json.RootElement.GetProperty("role").GetString());
         var stored = await _api.FindUserAsync(json.RootElement.GetProperty("id").GetGuid());
-        Assert.True(stored.MustChangePassword);
-        Assert.Equal(AccountStatus.Active, stored.AccountStatus);
+        Assert.Equal(AccountStatus.PendingActivation, stored.AccountStatus);
+        Assert.Null(stored.PasswordHash);
         Assert.Equal(await SeedAdminIdAsync(), stored.CreatedById);
         await AssertProblemAsync(await _api.PostLoginAsync(email, "Chosen-Passw0rd"), HttpStatusCode.Unauthorized, ErrorCodes.InvalidCredentials);
         await _api.WithUserManagerAsync(async userManager =>
@@ -179,12 +182,12 @@ public sealed partial class InstructorCreationTests(ApiFactory factory)
     }
 
     [Fact]
-    public async Task EachInstructor_GetsADifferentTemporaryPassword()
+    public async Task EachInstructor_GetsADifferentActivationLink()
     {
         var first = await CreateInstructorAsync(UniqueEmail());
         var second = await CreateInstructorAsync(UniqueEmail());
 
-        Assert.NotEqual(first.TemporaryPassword, second.TemporaryPassword);
+        Assert.NotEqual(ActivationLinks.LatestToken(factory, first.Email), ActivationLinks.LatestToken(factory, second.Email));
     }
 
     // ---- Validation and uniqueness ----
@@ -327,7 +330,7 @@ public sealed partial class InstructorCreationTests(ApiFactory factory)
 
     // ---- Helpers ----
 
-    private sealed record CreatedInstructor(Guid Id, string Email, string TemporaryPassword);
+    private sealed record CreatedInstructor(Guid Id, string Email);
 
     private async Task<Session> AdminSessionAsync()
     {
@@ -344,8 +347,7 @@ public sealed partial class InstructorCreationTests(ApiFactory factory)
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
         return new CreatedInstructor(
             json.RootElement.GetProperty("id").GetGuid(),
-            json.RootElement.GetProperty("email").GetString()!,
-            json.RootElement.GetProperty("temporaryPassword").GetString()!);
+            json.RootElement.GetProperty("email").GetString()!);
     }
 
     private async Task<Guid> SeedAdminIdAsync()
@@ -391,8 +393,4 @@ public sealed partial class InstructorCreationTests(ApiFactory factory)
 
         return string.Join(Environment.NewLine, messages);
     }
-
-    // 16 characters from the approved alphabet (no 0, O, 1, l, I).
-    [GeneratedRegex("^[A-HJ-NP-Za-km-z2-9]{16}$")]
-    private static partial Regex TemporaryPasswordFormat();
 }

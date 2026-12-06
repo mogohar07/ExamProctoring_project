@@ -20,4 +20,16 @@ public class Question
 
     // Order within the exam; unique per exam (§5.3).
     public int Position { get; set; }
+
+    // Code questions only: the languages a student may use (comma-separated ids: c, cpp, java, python, javascript), the
+    // default one, whether the editor offers auto-completion, optional starter code, and the per-run time limit.
+    public string? CodeLanguages { get; set; }
+
+    public string? DefaultLanguage { get; set; }
+
+    public bool AutoCompletionEnabled { get; set; } = true;
+
+    public string? StarterCode { get; set; }
+
+    public int? CodeTimeLimitSeconds { get; set; }
 }

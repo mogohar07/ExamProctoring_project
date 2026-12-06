@@ -4,5 +4,6 @@ namespace ExamProctoring.Domain.Exams;
 public enum QuestionType
 {
     Mcq,
-    Essay
+    Essay,
+    Code
 }

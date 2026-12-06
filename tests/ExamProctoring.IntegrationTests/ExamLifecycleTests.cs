@@ -23,6 +23,9 @@ public sealed class ExamLifecycleTests(ApiFactory factory)
     private static readonly string[] ExamFields =
     [
         "id", "title", "description", "startsAt", "durationMinutes", "endsAt", "status", "phase", "warningLimit", "publishedAt",
+        // Exam settings (additive fields).
+        "subjectId", "plannedTotalMarks", "instructions", "passMarkPercent", "randomizeQuestions", "randomizeOptions",
+        "allowBackNavigation", "assignSubjectStudents", "accessMode", "requireIdentityVerification", "creationMethod", "resultsPublishedAt",
     ];
 
     private static readonly string[] Actions = ["publish", "unpublish", "cancel"];
@@ -92,6 +95,37 @@ public sealed class ExamLifecycleTests(ApiFactory factory)
     }
 
     [Fact]
+    public async Task IdentityVerification_CanOnlyBeRequired_AndPublished_WhileTheFaceServiceIsConfigured()
+    {
+        var (instructor, token) = await InstructorAsync();
+        var exam = await InsertExamAsync(instructor.Id);
+        await InsertQuestionAsync(exam.Id, 1);
+        var settings = new { requireIdentityVerification = true, allowBackNavigation = true };
+
+        factory.Faces.Enabled = true;
+        try
+        {
+            var updated = await SendAsync(HttpMethod.Put, $"/api/exams/{exam.Id}/settings", token, JsonContent.Create(settings));
+            Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+            Assert.True((await JsonAsync(updated)).RootElement.GetProperty("requireIdentityVerification").GetBoolean());
+            Assert.True((await StoredExamAsync(exam.Id))!.RequireIdentityVerification);
+
+            // Turned off on the server afterwards: an exam nobody could start is not published.
+            factory.Faces.Enabled = false;
+            await AssertRefusedAsync(await ActAsync("publish", exam.Id.ToString(), token), ErrorCodes.ExamNotPublishable,
+                "The exam requires identity verification, but face verification is not configured on this server.");
+            Assert.Equal(ExamStatus.Draft, (await StoredExamAsync(exam.Id))!.Status);
+
+            factory.Faces.Enabled = true;
+            Assert.Equal(HttpStatusCode.OK, (await ActAsync("publish", exam.Id.ToString(), token)).StatusCode);
+        }
+        finally
+        {
+            factory.Faces.Enabled = false;
+        }
+    }
+
+    [Fact]
     public async Task Publish_WithoutQuestions_Returns409()
     {
         var (instructor, token) = await InstructorAsync();
@@ -104,7 +138,7 @@ public sealed class ExamLifecycleTests(ApiFactory factory)
 
     // Stored questions written outside the API, so each rule is checked again at publication (D34).
     [Theory]
-    [InlineData("two correct", "Question 2 needs exactly one correct option.")]
+    [InlineData("no correct", "Question 2 needs at least one correct option.")]
     [InlineData("one option", "Question 2 needs at least 2 options.")]
     [InlineData("essay with options", "Question 2 is an essay question and must not have options.")]
     [InlineData("repeated text", "Question 2 repeats an option text.")]
@@ -116,7 +150,7 @@ public sealed class ExamLifecycleTests(ApiFactory factory)
         var broken = NewQuestion(exam.Id, 2, problem == "essay with options" ? QuestionType.Essay : QuestionType.Mcq);
         var options = problem switch
         {
-            "two correct" => new[] { ("A", true), ("B", true) },
+            "no correct" => new[] { ("A", false), ("B", false) },
             "one option" => [("A", true)],
             "essay with options" => [("A", true), ("B", false)],
             _ => [("Same", true), ("SAME", false)],
@@ -489,6 +523,8 @@ public sealed class ExamLifecycleTests(ApiFactory factory)
 
     private async Task<(ApplicationUser User, string AccessToken)> InstructorAsync()
     {
+        // Seeded exams are open to all active students; publishing needs at least one.
+        await _api.CreateUserAsync(RoleNames.Student);
         var user = await _api.CreateUserAsync(RoleNames.Instructor);
         return (user, (await _api.LoginAsync(user)).AccessToken);
     }
@@ -523,6 +559,7 @@ public sealed class ExamLifecycleTests(ApiFactory factory)
             StartsAt = InADay(),
             DurationMinutes = 60,
             WarningLimit = 20,
+            AccessMode = ExamAccessMode.AllActiveStudents,
         };
         change?.Invoke(exam);
         await SaveAsync(db => db.Exams.Add(exam));

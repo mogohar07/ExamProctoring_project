@@ -32,7 +32,7 @@
   .bad { border-left-color: #b42318; background: #fdf3f2; }
   .ok { border-left-color: #1e7a46; background: #f3faf6; }
   .tag { display: inline-block; font-size: 7.6pt; font-weight: 700; padding: 0 4pt; border-radius: 3pt; color: #fff; vertical-align: 1pt; }
-  .t-impl { background: #1e7a46; } .t-rec { background: #2457c5; } .t-plan { background: #7a5200; } .t-block { background: #b42318; } .t-unv { background: #6b3fa0; }
+  .t-impl { background: #1e7a46; } .t-rec { background: #2457c5; } .t-plan { background: #7a5200; } .t-block { background: #b42318; } .t-unv { background: #6b3fa0; } .t-prop { background: #b54708; }
   .toc { columns: 2; column-gap: 10mm; font-size: 10pt; }
   .toc a { color: #1f2933; text-decoration: none; }
   .toc div { margin: 2pt 0; break-inside: avoid; }
@@ -46,10 +46,10 @@
 <!-- ===================== TITLE ===================== -->
 <section class="title-page">
   <h1>AI-Based Exam Proctoring System</h1>
-  <div class="subtitle">Frontend Developer Handover &amp; Implementation Specification<br>React web application – Instructor Dashboard + student sign-up (Arabic / English)</div>
+  <div class="subtitle">Frontend Developer Handover &amp; Implementation Specification<br>React web application – Instructor Dashboard (manual creation + Word import) + student sign-up (Arabic / English)</div>
   <table class="meta">
-    <tr><td>Document date</td><td>2026-10-23 (revision 2: owner scope decisions applied)</td></tr>
-    <tr><td>Backend verified at</td><td>Git commit <code>f0c11e3093b5e8bc2077aed83ea0351b9eee3729</code> (branch <code>main</code>, local, not pushed)</td></tr>
+    <tr><td>Document date</td><td>2026-10-24 (revision 3: exam-creation methods – manual creation and Word import). Revision 2 (2026-10-23): owner scope decisions.</td></tr>
+    <tr><td>Backend verified at</td><td>Git commit <code>f0c11e3093b5e8bc2077aed83ea0351b9eee3729</code>; backend source unchanged at <code>1373bae</code> (branch <code>main</code>, pushed to GitHub). Re-checked on 2026-10-24: no upload, document-import or bulk-question endpoint exists.</td></tr>
     <tr><td>Backend scope covered</td><td>Phase 0, Phase 1 (authentication, admin accounts) and Phase 2 Steps 2.1–2.4 (exams, questions, lifecycle)</td></tr>
     <tr><td>Source of truth</td><td>Backend source code in <code>src/</code>; approved plans and open decisions in <code>architecture-proposal.md</code> (Revision 3.10)</td></tr>
     <tr><td>Audience</td><td>The frontend developer (working with Claude Code) and the project team</td></tr>
@@ -60,7 +60,7 @@
     <span class="tag t-rec">RECOMMENDATION</span> frontend advice, not a backend contract ·
     <span class="tag t-plan">PLANNED</span> documented in the architecture but not built ·
     <span class="tag t-block">BLOCKED</span> waits for an unresolved architecture decision ·
-    <span class="tag t-unv">UNVERIFIED</span> could not be confirmed from the repository
+    <span class="tag t-unv">UNVERIFIED</span> could not be confirmed from the repository · <span class="tag t-prop">PROPOSED</span> requested by the owner but needs new work (frontend and/or backend) · <span class="tag t-block">DECISION</span> the owner must choose before this part is built
   </div>
 </section>
 
@@ -95,10 +95,10 @@
   </ul>
   <div class="box warn"><strong>Limitations of this review.</strong>
     <ul>
-      <li>The original requirements PDF (<code>Requirments/Analysis Pahse Updated.pdf</code>) could not be rendered in this environment; the requirements summary relies on §1 of <code>architecture-proposal.md</code>, which was written from that PDF.</li>
+      <li>The original requirements PDF (<code>Requirments/Analysis Pahse Updated.pdf</code>, 14 pages) was rendered and read on 2026-10-23. FR-02/FR-03 cover creating exams, questions and model answers; FR-07–FR-10 cover AI question generation from lecture files. It does not mention importing an existing exam file: Word import (revision 3) is a new owner requirement.</li>
       <li>Behaviour is taken from source code and the integration tests. On 2026-10-23 the owner's local API (launch profile <code>http</code>) was also probed live: <code>GET /health</code> → 200 and <code>POST /api/auth/login</code> with an empty body → 400 <code>validation_failed</code>. No other live calls were made for this document.</li>
-      <li><code>architecture-proposal.md</code> Revision 3.10 (decisions D25–D36) is <strong>not committed</strong>; the committed copy is Revision 3.9, which predates the exam decisions. The repository has no Git remote yet; this document, <code>frontend/</code> and Revision 3.10 must be committed and pushed to the GitHub repository (owner's step) before a developer can receive them.</li>
-      <li>The <code>frontend/</code> draft (untracked) has never been installed, type-checked, built or tested, because Node.js was not installed on the machine that wrote it. The owner's decision is to <strong>reuse</strong> it (Section G.2), verifying it first.</li>
+      <li><code>architecture-proposal.md</code> Revision 3.10 (decisions D25–D36) is committed (<code>eb2ff21</code>) and, with revision 2 of this handover and <code>frontend/</code>, pushed to <code>https://github.com/mogohar07/ExamProctoring_project</code> (branch <code>main</code>). Revision 3 of this handover is not committed yet. The architecture document does not yet record the React scope decisions or Word import.</li>
+      <li>The <code>frontend/</code> draft (committed in <code>1373bae</code>) has never been installed, type-checked, built or tested, because Node.js was not installed on the machine that wrote it. The owner's decision is to <strong>reuse</strong> it (Section G.2), verifying it first.</li>
     </ul>
   </div>
   <div class="box ok"><strong>Owner decisions applied in revision 2 (2026-10-23)</strong>
@@ -109,6 +109,15 @@
       <li><strong>The existing <code>frontend/</code> draft is reused</strong>, not replaced (G.2).</li>
       <li><strong>Arabic and English</strong> with a language toggle; Arabic is right-to-left, English left-to-right; <strong>Arabic is the default</strong> on a first visit (H.9).</li>
       <li><strong>Delivery</strong> through the project's GitHub repository. Nothing is committed or pushed without the owner's explicit approval.</li>
+    </ol>
+  </div>
+  <div class="box ok"><strong>Owner requirements applied in revision 3 (2026-10-24): exam-creation methods</strong>
+    <ol>
+      <li><strong>Create Exam offers exactly two choices:</strong> A. <em>Create manually</em> (D.11); B. <em>Import an existing exam from a Word (.docx) document</em> (D.12).</li>
+      <li><strong>Both methods share one flow:</strong> details → questions (typed, or imported and reviewed) → schedule → review → publish (D.13). Nothing is saved before the instructor reaches the schedule step, and nothing is ever published automatically.</li>
+      <li><strong>Word import converts questions that already exist in the document.</strong> It is <strong>not</strong> AI generation of new questions from lecture material; that remains a separate PLANNED capability (architecture Phase 3, FR-07–FR-10) and is not offered in this app.</li>
+      <li><strong>Backend support (verified 2026-10-24):</strong> manual creation and the saving of reviewed questions use only existing endpoints. No upload, document-parsing, import or bulk-question endpoint exists. Where the .docx is parsed is an owner decision (D.12.2).</li>
+      <li><strong>Backend scheduling contract unchanged:</strong> the UI keeps the details and questions in the browser until the schedule step, then creates the exam and saves its questions with the existing endpoints (D.13).</li>
     </ol>
   </div>
 </section>
@@ -156,7 +165,8 @@
   <tr><td>Publish / unpublish / cancel (Step 2.4)</td><td><span class="tag t-impl">IMPLEMENTED</span></td><td>commit <code>f0c11e3</code>; the "no attempt exists" unpublish check is deferred to Phase 4</td></tr>
   <tr><td>Student exam list/details (Step 2.5)</td><td><span class="tag t-block">BLOCKED</span></td><td>Open decision §2.4: how students are assigned to exams</td></tr>
   <tr><td>Attempts, identity verification, randomization, submission, grading, results</td><td><span class="tag t-plan">PLANNED</span></td><td>Phase 4</td></tr>
-  <tr><td>Lecture upload, AI question generation</td><td><span class="tag t-plan">PLANNED</span></td><td>Phase 3</td></tr>
+  <tr><td>Lecture upload, AI question generation</td><td><span class="tag t-plan">PLANNED</span></td><td>Phase 3 (separate from Word import)</td></tr>
+  <tr><td>Import an existing exam from Word (.docx)</td><td><span class="tag t-prop">PROPOSED</span></td><td>Owner requirement of 2026-10-24; no backend support exists (D.12)</td></tr>
   <tr><td>Proctoring events, warnings, termination</td><td><span class="tag t-plan">PLANNED</span></td><td>Phase 5 (the exam's <code>warningLimit</code> is stored but unused)</td></tr>
   <tr><td>Integrity score, collusion report</td><td><span class="tag t-plan">PLANNED</span></td><td>Phase 6</td></tr>
   <tr><td>Password recovery by email</td><td><span class="tag t-plan">PLANNED</span></td><td>Decision D17; details open</td></tr>
@@ -170,9 +180,10 @@
 <h3>B.1 Scope categories</h3>
 <table>
   <tr><th style="width:25%">Category</th><th>Features</th></tr>
-  <tr><td><span class="tag t-impl">IMPLEMENTED</span> build now</td><td>Instructor sign-in; forced password change after a temporary password; sign-out; session refresh; exam list with status filter and pagination; create, view, edit and delete (Draft) exams; question list, create, replace, delete (MCQ and Essay); publish, unpublish, cancel; <strong>student sign-up</strong> (<code>POST /api/auth/register</code>, D.10); <strong>Arabic/English with RTL/LTR</strong> and a language toggle (H.9).</td></tr>
+  <tr><td><span class="tag t-impl">IMPLEMENTED</span> build now</td><td>Instructor sign-in; forced password change after a temporary password; sign-out; session refresh; exam list with status filter and pagination; <strong>Create Exam method choice</strong> with <strong>manual creation</strong> (D.11) and the shared schedule–review–publish flow (D.13); view, edit and delete (Draft) exams; question list, create, replace, delete (MCQ and Essay); publish, unpublish, cancel; <strong>student sign-up</strong> (<code>POST /api/auth/register</code>, D.10); <strong>Arabic/English with RTL/LTR</strong> and a language toggle (H.9).</td></tr>
   <tr><td>Implemented but excluded from React (owner decision)</td><td>The admin account endpoints (<code>/api/admin/*</code>, C.6). Admin screens belong to the Flutter app. Do not build admin pages. For local testing, an instructor account is created by calling the admin API directly (F.6).</td></tr>
-  <tr><td><span class="tag t-plan">PLANNED</span> not implemented</td><td>Exam taking, identity verification, webcam/microphone monitoring, warnings, results, grading, AI question generation, integrity and collusion reports, password recovery.</td></tr>
+  <tr><td><span class="tag t-prop">PROPOSED</span> build after decision D.12.2</td><td><strong>Import an existing exam from Word (.docx)</strong> (D.12): upload, extraction, review and correction, then the shared flow (D.13). Saving uses existing endpoints; parsing needs either a new frontend library (Option 1) or new backend work (Option 2).</td></tr>
+  <tr><td><span class="tag t-plan">PLANNED</span> not implemented</td><td>Exam taking, identity verification, webcam/microphone monitoring, warnings, results, grading, AI question generation from lecture material (not the same as Word import), integrity and collusion reports, password recovery.</td></tr>
   <tr><td><span class="tag t-block">BLOCKED</span></td><td>Student "my exams" list and exam info (<code>GET me/exams</code>) – no endpoint exists; depends on architecture §2.4.</td></tr>
 </table>
 
@@ -184,7 +195,9 @@
   <tr><td>Change password <code>/change-password</code></td><td>Any signed-in account</td><td>Current (temporary) password, new password, repeat new password (repeat is frontend-only). Mandatory while <code>mustChangePassword</code> is true; every other API call answers 403 <code>password_change_required</code> until done.</td><td><code>POST /api/auth/change-password</code></td></tr>
   <tr><td>Layout (all pages below)</td><td>Instructor</td><td>Header: app name, links "Exams" and "New exam", user's full name, language toggle (العربية / English), Sign out. The toggle is also shown on the sign-in, sign-up and change-password pages.</td><td><code>POST /api/auth/logout</code></td></tr>
   <tr><td>Exam list <code>/exams</code></td><td>Instructor</td><td>Table (cards on phones): title (+ description excerpt), start, duration, status badge, phase badge. Status filter (All/Draft/Published/Cancelled), page size, previous/next pagination with "x–y of total". Empty state with "Create your first exam".</td><td><code>GET /api/exams</code></td></tr>
-  <tr><td>Create exam <code>/exams/new</code></td><td>Instructor</td><td>Exam form (title, description, start date/time with the user's time-zone hint, duration). On success go to the new exam's details page.</td><td><code>POST /api/exams</code></td></tr>
+  <tr><td>Create exam – method choice <code>/exams/new</code></td><td>Instructor</td><td>Two choices (H.10): <em>Create manually</em> and <em>Import from Word (.docx)</em>. No API call.</td><td>–</td></tr>
+  <tr><td>Manual wizard <code>/exams/new/manual</code></td><td>Instructor</td><td>Steps (H.12): Details → Questions (question editor H.6, list with edit/delete) → Schedule → Review &amp; publish (D.11, D.13). Everything stays in the browser until the schedule step saves it.</td><td>At the schedule step: <code>POST /api/exams</code>, then <code>POST /api/exams/{id}/questions</code> per question; optional <code>POST /api/exams/{id}/publish</code></td></tr>
+  <tr><td>Import wizard <code>/exams/new/import</code> <span class="tag t-prop">PROPOSED</span></td><td>Instructor</td><td>Steps: Details → Upload .docx → Review imported questions (H.11) → Schedule → Review &amp; publish (D.12, D.13).</td><td>Same as manual. Parsing: no backend endpoint exists (D.12.2).</td></tr>
   <tr><td>Exam details <code>/exams/:id</code></td><td>Instructor (owner)</td><td>Title, status and phase badges, description, start, end, duration, published time, warning limit (read-only). Action bar: Edit, Publish, Unpublish, Cancel exam, Delete (per D.4). Questions panel below.</td><td><code>GET /api/exams/{id}</code>, lifecycle POSTs, <code>DELETE /api/exams/{id}</code></td></tr>
   <tr><td>Edit exam <code>/exams/:id/edit</code></td><td>Instructor (owner)</td><td>Same form, prefilled. Only reachable while the exam is Draft/Published and has not started; otherwise show an explanation.</td><td><code>GET</code> + <code>PUT /api/exams/{id}</code></td></tr>
   <tr><td>Questions panel (inside details)</td><td>Instructor (owner)</td><td>Ordered list (Q1, Q2 …) with type, marks, text, options with the correct one marked, model answer; total marks. Add / Edit / Delete when editable. Inline question editor (D.5, H.6).</td><td><code>GET</code>/<code>POST /api/exams/{id}/questions</code>, <code>PUT</code>/<code>DELETE /api/questions/{id}</code></td></tr>
@@ -194,7 +207,8 @@
 <h3>B.3 Main user flows</h3>
 <ol>
   <li><strong>First sign-in of a new instructor:</strong> an admin created the account (via the Flutter app or <code>POST /api/admin/instructors</code>) and gave the instructor a temporary password → sign in → forced change-password page → exam list.</li>
-  <li><strong>Prepare an exam:</strong> New exam → details page → add questions → Publish (server validates the whole exam) → status Published.</li>
+  <li><strong>Prepare an exam, manually:</strong> Create exam → <em>Create manually</em> → details → add and review questions → schedule (exam and questions are saved now, as a Draft) → review → Publish (server validates the whole exam) → status Published.</li>
+  <li><strong>Prepare an exam from Word</strong> (after D.12.2 is decided): Create exam → <em>Import from Word</em> → details → upload .docx → review and correct every extracted question → schedule (saved as a Draft) → review → Publish. Uploading never saves or publishes anything.</li>
   <li><strong>Change before the start:</strong> edit details or questions of a Draft or Published exam while it has not started; unpublish to return to Draft; or cancel (irreversible).</li>
   <li><strong>After the start time:</strong> the exam and its questions are read-only; a Draft can still be deleted.</li>
   <li><strong>Student sign-up:</strong> Sign up → 201 → success panel ("account created; student exam features are not available yet") with a link to sign in. Signing in works, but a Student has no pages in this app yet (§2.4 is open).</li>
@@ -241,7 +255,7 @@
   <tr><td>GET</td><td><code>/health</code></td><td>Anonymous</td><td><span class="tag t-impl">IMPLEMENTED</span> (not under <code>/api</code>)</td></tr>
 </table>
 <p class="small">* "Signed in": any role; allowed even while a password change is pending. Every other protected endpoint answers 403 <code>password_change_required</code> during a pending change.</p>
-<div class="box bad"><strong>Endpoints that do NOT exist</strong> (do not call them): <code>GET /api/questions/{id}</code> (single question), any question reorder endpoint, <code>GET me/exams</code> and <code>GET me/exams/{id}</code>, any attempt, answer, result, grading, face-reference, lecture, generation, proctoring-event or report endpoint, password reset / forgot password, a settings endpoint that exposes <code>Exams:MaxMcqOptions</code>, and exam search by title.</div>
+<div class="box bad"><strong>Endpoints that do NOT exist</strong> (do not call them): any file-upload, Word/.docx import or document-parsing endpoint (no <code>IFormFile</code> or multipart handling anywhere in the API, verified 2026-10-24); any bulk or batch question endpoint (questions are created one per request); <code>GET /api/questions/{id}</code> (single question), any question reorder endpoint, <code>GET me/exams</code> and <code>GET me/exams/{id}</code>, any attempt, answer, result, grading, face-reference, lecture, generation, proctoring-event or report endpoint, password reset / forgot password, a settings endpoint that exposes <code>Exams:MaxMcqOptions</code>, and exam search by title.</div>
 
 <h3>C.3 Authentication endpoints</h3>
 
@@ -339,13 +353,14 @@
 </table>
 
 <h3>C.5 Question endpoints (Step 2.3)</h3>
+<p><strong>Update 2026-10-25:</strong> questions of a Draft exam may have no marks (<code>marks: null</code>), publishing requires them, and <code>POST /api/exams/with-questions</code> saves a reviewed exam and its questions as a Draft in one request. Details: <code>docs/API_Draft_Exams_and_Optional_Marks.md</code>; it overrides this section where they differ.</p>
 <h4>Question response <code>QuestionResponse</code> (exact fields and order)</h4>
 <pre><code>{
   "id": "&lt;question guid&gt;",
   "examId": "&lt;exam guid&gt;",
   "type": "Mcq",                       // "Mcq" | "Essay"
   "text": "Capital of France?",
-  "marks": 2.50,                       // number, always 2 decimals
+  "marks": 2.50,                       // number with 2 decimals, or null (not set yet; Draft exams only)
   "modelAnswer": "Paris is the capital.",   // string | null
   "position": 1,                       // 1..n, assigned by the server
   "options": [                         // [] for Essay
@@ -361,7 +376,7 @@
 <pre><code>{
   "type": "Mcq",                     // "Mcq" | "Essay" (any letter case; numbers rejected)
   "text": "Capital of France?",
-  "marks": 2.5,
+  "marks": 2.5,                      // or null / missing: allowed only while the exam is a Draft
   "modelAnswer": "Paris is the capital.",   // optional; blank becomes null
   "options": [
     { "text": "Paris", "isCorrect": true },
@@ -370,7 +385,7 @@
   ]
 }</code></pre>
 <p>POST: <strong>201</strong> <code>QuestionResponse</code>, appended at the end. PUT: <strong>200</strong>, full replacement: keeps id, exam and position; old options deleted, new options stored with <strong>new ids</strong> in the order sent. Writes allowed only for a Draft or Published exam before its start → otherwise 409 <code>exam_not_editable</code>. 404: <code>exam_not_found</code> (POST), <code>question_not_found</code> (PUT; unknown, malformed or other instructor's question: "The question was not found.").</p>
-<p>Validation messages (400, field keys <code>type</code>, <code>text</code>, <code>marks</code>, <code>modelAnswer</code>, <code>options</code>, <code>options[i].text</code>, <code>options[i]</code>, index from 0): "Type is required.", "Type must be Mcq or Essay.", "Text is required.", "Text must be at most 4000 characters.", "Marks are required.", "Marks must be greater than 0.", "Marks must be at most 9999.99.", "Marks can have at most 2 decimal places.", "Model answer must be at most 4000 characters.", "An MCQ question needs at least 2 options.", "An MCQ question can have at most N options." (N = <code>Exams:MaxMcqOptions</code>, default 8), "An MCQ question needs exactly one correct option.", "Options must not repeat the same text.", "Option is required.", "Option text is required.", "Option text must be at most 1000 characters.", "An Essay question has no options.".</p>
+<p>Validation messages (400, field keys <code>type</code>, <code>text</code>, <code>marks</code>, <code>modelAnswer</code>, <code>options</code>, <code>options[i].text</code>, <code>options[i]</code>, index from 0): "Type is required.", "Type must be Mcq or Essay.", "Text is required.", "Text must be at most 4000 characters.", "Marks are required for a question of a published exam." (missing marks on a Published exam), "Marks must be greater than 0.", "Marks must be at most 9999.99.", "Marks can have at most 2 decimal places.", "Model answer must be at most 4000 characters.", "An MCQ question needs at least 2 options.", "An MCQ question can have at most N options." (N = <code>Exams:MaxMcqOptions</code>, default 8), "An MCQ question needs exactly one correct option.", "Options must not repeat the same text.", "Option is required.", "Option text is required.", "Option text must be at most 1000 characters.", "An Essay question has no options.".</p>
 
 <h4>DELETE /api/questions/{id}</h4>
 <p>204, empty body. Later questions move up one position. 409 <code>exam_not_editable</code> when the exam is not editable, or when deleting the <strong>last</strong> question of a Published exam ("A published exam must keep at least one question."). 404 <code>question_not_found</code>.</p>
@@ -393,7 +408,7 @@
 
 <h3>D.1 Exam creation and editing</h3>
 <ul>
-  <li>Fields: title, description, start date/time, duration. Never show inputs for status, warning limit, published time or owner.</li>
+  <li>Fields: title, description, start date/time, duration. Never show inputs for status, warning limit, published time or owner. New exams are created through the wizard (D.11–D.13): title and description are entered in its first step and the start time and duration in its schedule step; the rules below apply there and to later edits.</li>
   <li>Start time must be in the future (server clock). On edit, the check applies only if the start time is changed; send the original <code>startsAt</code> string back unchanged if the user did not touch the field (avoids minute-rounding being treated as a change).</li>
   <li>Edit is possible only while <code>status</code> is Draft or Published <em>and</em> <code>phase</code> is Upcoming. Hide or disable "Edit" otherwise and explain why. The server is authoritative: if the exam starts while the page is open, PUT returns 409 → show <code>detail</code> and reload the exam.</li>
   <li>Concurrent edits: the later save wins (no version field). <span class="tag t-rec">RECOMMENDATION</span> reload after saving.</li>
@@ -418,7 +433,7 @@
   <tr><td>Published, at/after start</td><td>409 <code>exam_not_editable</code></td><td>409</td><td>409 "The exam is already published."</td><td>409 "The start time has passed."</td><td>409 "The start time has passed."</td></tr>
   <tr><td>Cancelled (terminal)</td><td>409 <code>exam_not_editable</code></td><td>409</td><td>409 "A cancelled exam cannot be published."</td><td>409 "A cancelled exam cannot be unpublished."</td><td>409 "The exam is already cancelled."</td></tr>
 </table>
-<p><strong>Publish refusal messages</strong> (first blocking problem, questions in position order): "The exam has no questions.", "Question N has no text.", "Question N has more than 4000 characters of text.", "Question N has invalid marks.", "Question N has a model answer longer than 4000 characters.", "Question N is an essay question and must not have options.", "Question N has an option without text.", "Question N has an option longer than 1000 characters.", "Question N needs at least 2 options.", "Question N has more options than the current maximum of M.", "Question N needs exactly one correct option.", "Question N repeats an option text.". In practice, for API-created questions only the first, the start-time message and the maximum-options message can occur.</p>
+<p><strong>Publish refusal messages</strong> (first blocking problem, questions in position order): "The exam has no questions.", "Question N has no text.", "Question N has more than 4000 characters of text.", "Question N has no marks. Add marks before publishing.", "Question N has invalid marks.", "Question N has a model answer longer than 4000 characters.", "Question N is an essay question and must not have options.", "Question N has an option without text.", "Question N has an option longer than 1000 characters.", "Question N needs at least 2 options.", "Question N has more options than the current maximum of M.", "Question N needs exactly one correct option.", "Question N repeats an option text.". In practice, for API-created questions only the first, the start-time message and the maximum-options message can occur.</p>
 <p>UI rules: show Publish only for Draft; Unpublish and Cancel only for Published; Delete only for Draft; disable lifecycle buttons when <code>phase</code> is not Upcoming (Delete stays available for a Draft). Every action opens a confirmation dialog; Cancel and Delete are marked <strong>irreversible</strong>. On success, replace the displayed exam with the 200 response. On 409/404, show <code>detail</code> (or the friendly 404 text) and reload the exam. Never change the status locally without a server response.</p>
 <p class="small">Known backend limitation: under a narrow race (another request changes the status at the same moment) a refusal's <code>detail</code> can read "The start time has passed." although the real reason was the status. The 409 itself is correct.</p>
 
@@ -428,7 +443,7 @@
   <li>Positions are server-assigned (append; renumber after delete). There is no reordering; don't offer drag-and-drop.</li>
   <li>MCQ: at least 2 options; exactly one correct (use radio buttons); option texts must be distinct (trimmed, case-insensitive); the maximum count is a server setting (default 8) that is <strong>not exposed by the API</strong> – don't hard-block at 8; show the server's 400 message if exceeded. If the maximum was lowered, existing over-limit questions stay stored; editing <em>another</em> question still works; publishing reports the over-limit question.</li>
   <li>Essay: no options (send <code>[]</code>); hide option controls.</li>
-  <li>Marks: number &gt; 0, ≤ 9999.99, at most 2 decimals; display with 2 decimals.</li>
+  <li>Marks: number &gt; 0, ≤ 9999.99, at most 2 decimals; display with 2 decimals. In a Draft, marks may be missing (<code>null</code>): show "No marks yet", leave them out of the total, and let the instructor fill them in before publishing.</li>
   <li>Model answer: optional; visible to the instructor only (students never receive it).</li>
   <li>Writes allowed only while the exam is Draft/Published and Upcoming. Questions can always be read.</li>
   <li>Deleting the only question of a Published exam is refused (409); explain it in the delete dialog.</li>
@@ -453,6 +468,103 @@
   <li>On 201: clear the form (including both passwords) and show a success panel: "Your student account has been created. Student exam features are not available in this app yet." with a "Sign in" link. Do <strong>not</strong> sign in automatically and do not store anything from the response.</li>
   <li>On 409 <code>duplicate_account</code>: show the message on the email field. On 429: "Too many attempts, wait a minute".</li>
   <li>A Student who signs in gets the "Instructor access only" screen plus the same note; exam lists for students do not exist (<code>me/exams</code> is blocked by §2.4).</li>
+</ul>
+
+<h3>D.11 Exam creation method A: create manually (owner requirement, revision 3)</h3>
+<ul>
+  <li>Steps: <strong>Details</strong> (title, description) → <strong>Questions</strong> (add, edit, delete MCQ and Essay questions with the rules of C.5 and H.6; at least one question to continue) → <strong>Schedule</strong> → <strong>Review &amp; publish</strong> (D.13).</li>
+  <li>Uses only existing endpoints (<span class="tag t-impl">IMPLEMENTED</span>): <code>POST /api/exams</code>, <code>POST /api/exams/{examId}/questions</code>, <code>POST /api/exams/{id}/publish</code>.</li>
+  <li><strong>No regression:</strong> editing an existing exam (details page, edit page, questions panel, lifecycle actions of D.1–D.5) stays exactly as specified. The wizard only replaces how a <em>new</em> exam is created.</li>
+  <li>Draft code impact: the draft's <code>CreateExamPage</code> asks for the schedule first (<code>ExamForm</code> with start and duration); it is replaced by the wizard. <code>ExamForm</code> is split into a details part and a schedule part; <code>QuestionForm</code> is reused unchanged.</li>
+</ul>
+
+<h3>D.12 Exam creation method B: import an existing exam from Word (.docx) <span class="tag t-prop">PROPOSED</span></h3>
+<h4>D.12.1 Verified backend support (2026-10-24)</h4>
+<table>
+  <tr><th style="width:42%">Needed by the workflow</th><th style="width:20%">Status</th><th>Evidence</th></tr>
+  <tr><td>Upload a .docx file to the server</td><td><span class="tag t-block">MISSING</span></td><td>No <code>IFormFile</code>, multipart or upload code in <code>src/</code></td></tr>
+  <tr><td>Validate and parse a Word document</td><td><span class="tag t-block">MISSING</span></td><td>No document library in <code>Directory.Packages.props</code>; no parsing service</td></tr>
+  <tr><td>Hold extracted questions on the server for review</td><td><span class="tag t-block">MISSING</span></td><td>No staging table or endpoint; only <code>Exams</code>, <code>Questions</code>, <code>QuestionOptions</code> exist</td></tr>
+  <tr><td>Save many questions in one request</td><td><span class="tag t-block">MISSING</span></td><td>Only <code>POST /api/exams/{examId}/questions</code>, one question per request (<code>QuestionsController</code>)</td></tr>
+  <tr><td>Save reviewed questions into an exam</td><td><span class="tag t-impl">IMPLEMENTED</span></td><td>The same question endpoint, one request per question, with the full C.5 validation</td></tr>
+  <tr><td>Create the exam, schedule it, publish it</td><td><span class="tag t-impl">IMPLEMENTED</span></td><td><code>ExamsController</code> (C.4); schedule required at creation (D.13)</td></tr>
+</table>
+
+<div style="break-inside:avoid"><h4>D.12.2 Where the .docx is read and parsed <span class="tag t-block">DECISION</span></h4>
+<table>
+  <tr><th style="width:20%">Option</th><th>How it works</th><th style="width:28%">Pros</th><th style="width:28%">Cons / needs</th></tr>
+  <tr><td><strong>1. In the browser</strong> <span class="tag t-rec">RECOMMENDATION</span> for the first release</td><td>The file is read in the browser with a well-known .docx reading library (for example <code>mammoth</code>, which converts .docx to text/HTML), a frontend parser applies the supported format (D.12.3), and the reviewed questions are saved with the existing endpoints.</td><td>No backend change; the file never leaves the instructor's computer; works with today's API.</td><td>A new npm dependency (owner approval). Parsing logic exists only in the web app (the Flutter app would need its own if ever required). A huge or malformed file can only slow the instructor's own tab (mitigated by a size limit).</td></tr>
+  <tr><td><strong>2. On the server</strong> <span class="tag t-prop">PROPOSED</span></td><td>A new, stateless endpoint – <em>proposal only, it does not exist</em>, for example <code>POST /api/exams/import/docx</code> (multipart, instructor-only) – returns candidate questions and issues and stores nothing. Saving still uses the existing endpoints.</td><td>One parser for web and mobile; server-side file checks.</td><td>Backend work first: a document package (for example <code>DocumentFormat.OpenXml</code>), upload size limits, file-signature and ZIP-size checks, timeouts, an approved API contract and tests.</td></tr>
+</table>
+</div>
+<p>In both options the parse step <strong>never saves</strong> anything and <strong>never publishes</strong>. Until the owner chooses, the developer builds everything else (wizard, review screen, save sequence) against a parser interface with test fixtures, and does not call any import endpoint.</p>
+
+<h4>D.12.3 Supported document format <span class="tag t-rec">RECOMMENDATION</span> (owner to confirm)</h4>
+<p>Free-form documents cannot be converted reliably, so the import accepts a documented format. Show it on the upload step and offer a downloadable sample .docx.</p>
+<pre><code>1. What is the capital of France?          (also: "1)", "Q1.", "Question 1:")
+A) Paris                                   (also: "A.", "A -", "a)")
+B) Lyon
+C) Nice
+Answer: A                                  (or "*" before the correct option)
+Marks: 2                                   (also "(2 marks)")
+
+2. Explain the water cycle.                (no option lines = Essay question)
+Marks: 5
+Model answer: Evaporation, condensation, precipitation.   (optional)</code></pre>
+<ul>
+  <li>Arabic documents use the same structure with Arabic markers: the question number written as <bdi dir="rtl">س1</bdi>; the option letters <bdi dir="rtl">أ ب ج د</bdi>, each followed by a bracket, dot or dash; an answer line starting with <bdi dir="rtl">الإجابة:</bdi>; a marks line starting with <bdi dir="rtl">الدرجة:</bdi>; and a model-answer line starting with <bdi dir="rtl">الإجابة النموذجية:</bdi>.</li>
+  <li>Plain text only: images, tables, equations, text boxes and embedded objects are <strong>not imported</strong> and are reported per question.</li>
+  <li>Only <code>.docx</code> (Word 2007 and later). Legacy <code>.doc</code>, PDF and other formats are rejected with a clear message.</li>
+</ul>
+
+<h4>D.12.4 Extraction results: report, never guess</h4>
+<table>
+  <tr><th style="width:30%">Situation</th><th>What the import does</th></tr>
+  <tr><td>No correct answer marked</td><td>Question marked <em>needs attention</em>: "No correct answer was found." The instructor must pick one. <strong>Never invent a correct answer.</strong></td></tr>
+  <tr><td>More than one answer marked correct; answer letter that matches no option</td><td><em>Needs attention</em>, with the conflicting markers shown.</td></tr>
+  <tr><td>Fewer than 2 options; more than 8 options</td><td><em>Needs attention</em> (2 minimum; 8 is the server's default maximum, which the API does not expose, so the server's 400 message has the final say).</td></tr>
+  <tr><td>Repeated option text (trimmed, case-insensitive)</td><td><em>Needs attention</em>.</td></tr>
+  <tr><td>Marks missing or invalid (&gt; 0, ≤ 9999.99, ≤ 2 decimals)</td><td><em>Needs attention</em>. No default is filled in silently; a "set marks for all questions without marks" action is allowed.</td></tr>
+  <tr><td>Question text empty or over 4000 characters; option over 1000; model answer over 4000</td><td><em>Needs attention</em>, with the limit shown.</td></tr>
+  <tr><td>Images, tables, equations or other non-text content inside a question</td><td>Reported: "This question contains content that cannot be imported (image/table/equation)." The text part is kept; the instructor decides.</td></tr>
+  <tr><td>Lines that match no rule</td><td>Kept in an <em>Unassigned text</em> panel so nothing disappears silently; the instructor can copy them into a question.</td></tr>
+  <tr><td>Uncertain split between two questions</td><td><em>Needs attention</em> on both, with the original text shown.</td></tr>
+</table>
+<p>Each extracted question has a status: <strong>Ready</strong> (all rules met), <strong>Needs attention</strong> (listed issues), or <strong>Not imported</strong> (unreadable; original text shown). Results are never treated as verified until the instructor has reviewed them; continuing requires every question to be valid and at least one question.</p>
+
+<h3>D.13 Shared schedule, save and publish (both methods)</h3>
+<h4>D.13.1 Desired UI order versus the current API</h4>
+<table>
+  <tr><th style="width:30%">Desired UI order</th><th>Current API contract (verified)</th></tr>
+  <tr><td>Details → questions → <strong>schedule</strong> → review → publish</td><td><code>POST /api/exams</code> <strong>requires</strong> <code>startsAt</code> (with offset, in the future) and <code>durationMinutes</code> (decision D25; <code>ExamRequestValidator</code>; <code>ExamService.CreateAsync</code>). Questions can only be added to an existing exam that has not started (<code>QuestionService.LockEditableExamAsync</code>). There is no bulk endpoint.</td></tr>
+</table>
+<h4>D.13.2 Plan: keep everything in the browser until the schedule step (no backend change)</h4>
+<p><strong>Update 2026-10-25:</strong> save the reviewed exam with one request, <code>POST /api/exams/with-questions</code> (exam details and all questions; all or nothing; status Draft), instead of steps 2.1 and 2.2 below. Questions without marks may be saved; Publish is refused until they have marks. See <code>docs/API_Draft_Exams_and_Optional_Marks.md</code>.</p>
+<ol>
+  <li>The wizard holds the details and the questions (typed or imported and reviewed) in browser state. The instructor may reorder them before saving; the order of the save requests becomes the server positions.</li>
+  <li>At the schedule step the instructor chooses date, start time and duration, then <strong>Save exam</strong>:
+    <ol>
+      <li><code>POST /api/exams</code> with title, description, <code>startsAt</code> (with offset) and duration → 201, status Draft.</li>
+      <li><code>POST /api/exams/{examId}/questions</code> for each question <strong>in order</strong>, one at a time, with a progress indicator; record which questions were saved (server ids).</li>
+    </ol></li>
+  <li>When all questions are saved: the <strong>Review &amp; publish</strong> step shows a summary (title, start, end, duration, number of questions, total marks) with <strong>Publish</strong> (confirmation, <code>POST /api/exams/{id}/publish</code>) or <strong>Keep as draft</strong>. Never publish automatically.</li>
+</ol>
+<h4>D.13.3 Failures and interrupted work</h4>
+<table>
+  <tr><th style="width:30%">Situation</th><th>Required behaviour</th></tr>
+  <tr><td>Exam creation fails (400, 401 after a failed refresh, network)</td><td>Nothing was saved. Keep all wizard data; show the field errors (for example "Start time must be in the future.") and let the instructor retry.</td></tr>
+  <tr><td>Some question requests fail (400 or network)</td><td>The exam exists as a Draft with the questions saved so far. Keep the unsaved questions in the wizard, show the server's field errors on each, and retry <strong>only the unsaved ones</strong>.</td></tr>
+  <tr><td>Network error or timeout on a question request</td><td>The question may or may not have been stored: reload <code>GET /api/exams/{examId}/questions</code> and compare before retrying, so nothing is duplicated.</td></tr>
+  <tr><td>409 <code>exam_not_editable</code> while saving (the start time passed during a long save)</td><td>Go back to the schedule step, set a new time with <code>PUT /api/exams/{id}</code>, then continue saving the remaining questions.</td></tr>
+  <tr><td>The instructor leaves after the exam was created</td><td>The Draft stays and can be completed from its details page (existing questions panel) or deleted.</td></tr>
+  <tr><td>Reload, tab closed or sign-out before saving</td><td><span class="tag t-rec">RECOMMENDATION</span> autosave the wizard state (not tokens) to <code>sessionStorage</code> and restore it in the same tab after a reload; warn with <code>beforeunload</code> when unsaved work exists; clear it after a successful save or an explicit discard. Closing the tab loses unsaved work; say so in the UI.</td></tr>
+  <tr><td>Session expiry during long editing</td><td>Handled by the API client's single-flight refresh (E); if refresh fails, keep the autosaved wizard state so work can resume after signing in again in the same tab.</td></tr>
+</table>
+<p class="small">Risks of the browser-held plan: work exists only in one tab until the schedule step; a large import means many sequential requests (show progress); exam content, including correct answers, sits in <code>sessionStorage</code> on that computer until saved or discarded.</p>
+<h4>D.13.4 Alternative backend changes <span class="tag t-prop">PROPOSED</span> (not planned without approval)</h4>
+<ul>
+  <li>Allow Draft exams without a schedule (nullable start and duration, required at publication), so every wizard step can be saved. Changes D25 and D27–D29 and needs a migration.</li>
+  <li>Or a single "create exam with questions" endpoint that saves everything in one transaction, removing partial failures.</li>
 </ul>
 </section>
 
@@ -597,7 +709,10 @@ Remove-Variable adminPass, login, created</code></pre>
       auth/       AuthContext.tsx, tokenStore.ts, RequireInstructor.tsx, LoginPage.tsx, ChangePasswordPage.tsx,
                   RegisterPage.tsx (student sign-up)
     i18n/         LanguageContext.tsx (lang + dir), ar.ts, en.ts (same keys), LanguageToggle.tsx
-      exams/      ExamListPage.tsx, ExamDetailsPage.tsx, ExamForm.tsx, ExamActions.tsx, Create/EditExamPage.tsx
+      exams/      ExamListPage.tsx, ExamDetailsPage.tsx, ExamForm.tsx (details + schedule parts), ExamActions.tsx, EditExamPage.tsx
+      create-wizard/  CreateExamWizard.tsx, MethodChoice.tsx, DetailsStep.tsx, QuestionsStep.tsx, ImportStep.tsx,
+                  ImportReview.tsx, ScheduleStep.tsx, ReviewPublishStep.tsx, useWizardDraft.ts, saveExam.ts
+      docx-import/    parser interface, parseQuestions.ts (format D.12.3), issues.ts, fixtures (sample .docx files)
       questions/  QuestionsPanel.tsx, QuestionForm.tsx
     components/   ConfirmDialog, Alert, Spinner, EmptyState, FormField, Pagination, StatusBadge
     layouts/      AppLayout.tsx (header + outlet)
@@ -617,9 +732,9 @@ interface ExamPage { items: Exam[]; page: number; pageSize: number; totalCount: 
 interface ExamRequest { title: string; description: string | null; startsAt: string; durationMinutes: number }
 type QuestionType = 'Mcq' | 'Essay';
 interface QuestionOption { id: string; text: string; isCorrect: boolean; position: number }
-interface Question { id: string; examId: string; type: QuestionType; text: string; marks: number;
+interface Question { id: string; examId: string; type: QuestionType; text: string; marks: number | null;
   modelAnswer: string | null; position: number; options: QuestionOption[] }
-interface QuestionRequest { type: QuestionType; text: string; marks: number; modelAnswer: string | null;
+interface QuestionRequest { type: QuestionType; text: string; marks: number | null; modelAnswer: string | null;
   options: { text: string; isCorrect: boolean }[] }
 interface ProblemDetails { status?: number; title?: string; detail?: string; code?: string;
   errors?: Record&lt;string, string[]&gt; }
@@ -641,7 +756,8 @@ interface RegisterResponse { id: string; fullName: string; email: string; role: 
   <tr><td>4 test files, <code>src/test/*</code></td><td>Reuse</td><td>Extend per K.</td></tr>
   <tr><td><code>.env.example</code></td><td>Adapt</td><td>Proxy target per F.4.</td></tr>
   <tr><td><code>package.json</code></td><td><span class="tag t-unv">UNVERIFIED</span></td><td>Pinned versions (React 19.3.1, react-router-dom 7.18.4, Vite 8.3.5, TypeScript 7.0.2, Vitest 5.0.5, jsdom 30.1.3 and others) have never been installed; no lockfile. Adjust any version that does not resolve and record the change.</td></tr>
-  <tr><td>Missing</td><td>Build</td><td>Sign-up page and route, localization layer, language toggle.</td></tr>
+  <tr><td><code>src/pages/ExamEditorPages.tsx</code> (<code>CreateExamPage</code>)</td><td>Replace</td><td>Schedule-first create page; replaced by the Create Exam wizard (D.11–D.13). <code>EditExamPage</code> stays.</td></tr>
+  <tr><td>Missing</td><td>Build</td><td>Sign-up page and route, localization layer, language toggle, Create Exam method choice and wizard, Word import (reader per D.12.2, parser, review screen).</td></tr>
 </table>
 
 <h3>G.3 Translation dictionaries</h3>
@@ -699,6 +815,23 @@ interface RegisterResponse { id: string; fullName: string; email: string; role: 
   <tr><td>Fonts</td><td>A font stack that covers Arabic (for example <code>"Segoe UI", Tahoma, "Noto Naskh Arabic", sans-serif</code>).</td></tr>
 </table>
 
+
+<h3>H.10 Create Exam: method choice</h3>
+<p>Two large, keyboard-accessible cards (translated, RTL-aware): <strong>Create manually</strong> – "Type your questions and answers yourself." and <strong>Import from Word (.docx)</strong> – "Upload a Word document that already has your questions. You will review everything before anything is saved." While D.12.2 is undecided the import card may be shown disabled with "Coming soon".</p>
+
+<h3>H.11 Word import: upload and review</h3>
+<ul>
+  <li><strong>Upload:</strong> drop zone plus a file button with <code>accept=".docx"</code>. Client checks: extension <code>.docx</code>; ZIP signature (<code>PK</code>) of a Word document; size limit <span class="tag t-rec">RECOMMENDATION</span> 10 MB. Rejections: legacy <code>.doc</code>, PDF, ODT, images, password-protected or corrupted files – each with a plain message. A link to the format help and the sample file (D.12.3).</li>
+  <li><strong>Reading:</strong> progress "Reading document…", cancellable.</li>
+  <li><strong>Summary bar:</strong> "N questions found · X ready · Y need attention · Z not imported", and a filter "Show only questions that need attention".</li>
+  <li><strong>Question cards:</strong> status icon and label (not colour only); the issues in plain words; the editable question (the H.6 editor: type, text, options with one correct radio, marks, model answer); a collapsible "As written in the document" with the original text; remove; insert a new question; move up/down.</li>
+  <li><strong>Unassigned text</strong> panel for lines that matched no rule, and a list of non-text content that was not imported.</li>
+  <li><strong>Continue</strong> to the schedule step is enabled only when there is at least one question and every question is valid; otherwise a message lists what is left to fix.</li>
+</ul>
+
+<h3>H.12 Shared wizard steps</h3>
+<p>A stepper: <strong>Details → Questions</strong> (manual editor or upload + review) <strong>→ Schedule → Review &amp; publish</strong>. Back keeps all data. The schedule step's main button is <strong>Save exam</strong> with per-question progress; partial failures appear inline (D.13.3). Review &amp; publish shows the summary and two actions: <strong>Publish</strong> (confirmation dialog) and <strong>Keep as draft</strong>; both end on the exam's details page.</p>
+
 <p><strong>Out of scope / pending:</strong> webcam monitoring, audio detection, suspicious-behaviour dashboards, AI question generation, student exam-taking pages, results, integrity and collusion reports.</p>
 </section>
 
@@ -730,6 +863,14 @@ interface RegisterResponse { id: string; fullName: string; email: string; role: 
   <tr><td>429</td><td>(none)</td><td>Rate limit on login (10/min), refresh (30/min), register (5/min) per IP</td><td>"Too many attempts, wait a minute"</td></tr>
   <tr><td>500</td><td>(none)</td><td>Unhandled server error (no stack trace; message only in Development)</td><td>Generic message; never show <code>detail</code></td></tr>
   <tr><td>–</td><td>network</td><td>No response (server down, CORS block, certificate)</td><td>"Cannot reach the server"; retry button</td></tr>
+  <tr><td colspan="4"><strong>Word import and wizard states</strong> – frontend-defined (no backend code exists for import; if Option 2 of D.12.2 is chosen, its error codes come from the approved backend contract):</td></tr>
+  <tr><td>–</td><td>unsupported file</td><td>Not a .docx (for example .doc, .pdf), or wrong file signature</td><td>"Only Word .docx files can be imported. Save the file as .docx and try again."</td></tr>
+  <tr><td>–</td><td>file too large</td><td>Over the size limit</td><td>Message with the limit</td></tr>
+  <tr><td>–</td><td>unreadable document</td><td>Corrupted, password-protected or invalid .docx; reader failure</td><td>"This file could not be read. Check that it opens in Word and is not password-protected."</td></tr>
+  <tr><td>–</td><td>no questions found</td><td>Empty document or nothing matching D.12.3</td><td>Explain the format; link to the sample file</td></tr>
+  <tr><td>–</td><td>needs attention</td><td>Ambiguous or incomplete questions (D.12.4)</td><td>Mark each question; block Continue until fixed</td></tr>
+  <tr><td>400</td><td><code>validation_failed</code> while saving</td><td>A question rejected by the server</td><td>Show the field errors on that question; keep it unsaved</td></tr>
+  <tr><td>–</td><td>partial save</td><td>Some question requests failed</td><td>Keep unsaved questions; retry only those (D.13.3)</td></tr>
 </table>
 </section>
 
@@ -743,6 +884,8 @@ interface RegisterResponse { id: string; fullName: string; email: string; role: 
   <tr><td>3</td><td>API client + auth (review)</td><td>Review the draft's <code>apiRequest</code>, <code>ApiError</code>, DTO types, token store and single-flight refresh against E; add <code>register()</code></td><td>2</td><td>Unit tests for parsing, refresh, sign-out on failure, register</td></tr>
   <tr><td>3a</td><td>Localization layer</td><td>Language context, <code>ar</code>/<code>en</code> dictionaries, toggle, <code>lang</code>/<code>dir</code> on <code>&lt;html&gt;</code>, logical CSS, locale-aware dates (H.9); move all existing text into the dictionaries</td><td>2</td><td>Every page renders correctly in Arabic (RTL, default) and English (LTR)</td></tr>
   <tr><td>3b</td><td>Student sign-up</td><td>Register page, route, link from sign-in, success panel (D.10)</td><td>3, 3a</td><td>Field errors, 409 and 429 handled; no automatic sign-in</td></tr>
+  <tr><td>3c</td><td>Create Exam wizard + manual creation</td><td>Method choice, Details, Questions, Schedule with the save sequence, Review &amp; publish (D.11, D.13, H.10, H.12); replace the schedule-first create page</td><td>3, 3a</td><td>Manual exams created and published end to end; partial failures recoverable; existing edit flow unchanged</td></tr>
+  <tr><td>3d</td><td>Word import (after D.12.2)</td><td>Parser for D.12.3 behind an interface, upload checks, review screen (H.11), issue reporting (D.12.4); Option 1 needs the approved .docx library, Option 2 the new backend endpoint</td><td>3c, owner decision</td><td>Sample documents (English, Arabic, malformed) produce the expected questions and issues; nothing is invented</td></tr>
   <tr><td>4</td><td>Routing + layout</td><td>Protected routes, password-change redirect, role screen, header</td><td>3</td><td>Route tests pass</td></tr>
   <tr><td>5</td><td>Exam list</td><td>Status filter, pagination, states</td><td>4</td><td>Matches C.4 query rules</td></tr>
   <tr><td>6</td><td>Exam create/edit/details</td><td>Forms, time-zone conversion, details page</td><td>5</td><td>Offset sent; UTC displayed locally; field errors shown</td></tr>
@@ -809,6 +952,25 @@ interface RegisterResponse { id: string; fullName: string; email: string; role: 
   <li>Layouts mirror correctly in RTL (header, tables, forms, dialogs, pagination arrows); emails and times stay LTR.</li>
   <li>Dates and times are formatted for the active language in the browser's time zone; untranslatable server messages appear in English, LTR.</li>
 </ul>
+<h3>Exam creation methods (revision 3)</h3>
+<ul class="checklist">
+  <li>Create Exam offers exactly two choices: Create manually and Import from Word.</li>
+  <li>Manual creation uses only <code>POST /api/exams</code>, <code>POST /api/exams/{id}/questions</code> and the lifecycle endpoints; editing existing exams still works as before.</li>
+  <li>Nothing is sent to the server before the schedule step; the save sequence creates the exam first, then the questions in order.</li>
+  <li>Partial failures keep unsaved questions, retry only those, and never duplicate a question (reload before retrying after a network error).</li>
+  <li>Both methods end in the same Review &amp; publish step; publishing needs an explicit confirmation; "Keep as draft" works.</li>
+  <li>Reload in the same tab restores the wizard (sessionStorage); a warning appears before leaving with unsaved work.</li>
+</ul>
+<h3>Word import (after decision D.12.2)</h3>
+<ul class="checklist">
+  <li>A valid .docx in the D.12.3 format (English and Arabic samples) produces the expected questions, options, correct answers and marks.</li>
+  <li>.doc, .pdf, a renamed non-Word file, an over-size file, a corrupted and a password-protected file are each rejected with the right message.</li>
+  <li>An empty document or one without recognizable questions shows the format help.</li>
+  <li>Missing or multiple correct answers, too few/too many options, repeated options and missing marks are flagged; <strong>no correct answer or mark is ever filled in automatically</strong>.</li>
+  <li>Images, tables and equations are reported; unmatched lines appear in Unassigned text.</li>
+  <li>The instructor can edit, add, remove and reorder questions and options before saving; Continue stays disabled until all are valid.</li>
+  <li>Uploading never saves or publishes anything; the app calls no import endpoint that does not exist.</li>
+</ul>
 <h3>General</h3>
 <ul class="checklist">
   <li>Loading indicators and disabled buttons during requests; obsolete requests aborted on navigation.</li>
@@ -830,10 +992,13 @@ OWNER DECISIONS (fixed; do not reopen)
 - Scope: the Instructor Dashboard, plus student sign-up. No admin screens (admin belongs to the Flutter app).
 - Reuse the existing frontend/ draft; do not replace it or start from scratch.
 - Arabic and English with a language toggle; Arabic (RTL) is the default, English is LTR.
+- Create Exam offers two methods (handover D.11-D.13, revision 3): Create manually, and Import an existing
+  exam from Word (.docx). Both share one flow: details -&gt; questions -&gt; schedule -&gt; review -&gt; publish.
+  Word import converts questions already in the document; it is NOT AI generation from lecture material.
 - Never stage, commit or push without the owner's explicit approval.
 
 BEFORE CODING
-1. Read the whole handover document, then inspect the repository: git status, frontend/ (an untracked draft
+1. Read the whole handover document, then inspect the repository: git status, frontend/ (a committed draft
    that has never been installed or built), architecture-proposal.md (Revision 3.10: D11, D12, D25-D36, open
    decision 2.4). The handover document overrides architecture section 3.1 for the React scope.
 2. Verify the backend contracts in source: src/ExamProctoring.Api/Controllers/*.cs,
@@ -871,8 +1036,23 @@ SCOPE (only these, all verified to exist)
   text; Essay has no options. PUT replaces all options. Positions are server-assigned, no reordering.
   Writes only while the exam is Draft/Published and phase Upcoming; deleting the last question of a
   Published exam -&gt; 409 exam_not_editable.
+- Create Exam wizard (handover D.11, D.13, H.10, H.12): method choice; Details -&gt; Questions -&gt; Schedule -&gt;
+  Review &amp; publish. Keep details and questions in browser state (autosave to sessionStorage, never
+  tokens) until the schedule step, because POST /api/exams requires startsAt and durationMinutes and
+  questions need an existing exam. Then POST /api/exams, then POST /api/exams/{examId}/questions for each
+  question in order. UPDATE 2026-10-25: use POST /api/exams/with-questions instead (exam and all questions in
+  one request, all or nothing; marks may be null in a Draft; see docs/API_Draft_Exams_and_Optional_Marks.md).
+  With the per-question sequence: on partial failure keep unsaved questions and retry only
+  those; after a network error reload GET /api/exams/{examId}/questions before retrying. Never publish
+  automatically: Review &amp; publish offers Publish (confirm) or Keep as draft. Replace the draft's
+  schedule-first CreateExamPage; keep EditExamPage and the existing edit/lifecycle flow unchanged.
+- Word import (handover D.12, H.11): NO upload, parsing or import endpoint exists. Ask me which option of
+  D.12.2 to use before adding any .docx library or calling any import endpoint. Until then build the
+  wizard, the review screen and the save sequence against a parser interface with test fixtures.
+  Parse only the documented format (D.12.3); report every problem of D.12.4 per question; never invent
+  a correct answer or marks; keep unmatched lines visible; block Continue until every question is valid.
 - OUT OF SCOPE: admin screens, student exam pages and exam taking, webcam/audio, proctoring, results,
-  AI generation, reports (no endpoints exist for the student and proctoring features).
+  AI question generation from lectures, reports (no endpoints exist for these features).
 
 IMPLEMENTATION
 - Keep the draft's structure (handover G.2); add src/i18n (language context, ar/en dictionaries with the
@@ -891,11 +1071,13 @@ SAFETY
 - Do not modify backend files (src/, tests/, migrations, appsettings, launchSettings) unless I authorize it.
 - Preserve all existing work; do not overwrite or delete unrelated files.
 - Never stage, commit, push, reset, stash or discard Git changes without my explicit authorization.
-- Do not install system software without asking; npm packages inside frontend/ are fine.
+- Do not install system software without asking; npm packages inside frontend/ are fine, except the .docx
+  reading library, which needs my decision on D.12.2 first.
 
 VERIFY AND REPORT
 - Run npm run typecheck, npm test and npm run build. Add tests per handover section K (API client,
-  refresh, protected routes, sign-up, lifecycle errors, time zones, Arabic/English and RTL/LTR).
+  refresh, protected routes, sign-up, lifecycle errors, time zones, Arabic/English and RTL/LTR, the Create
+  Exam wizard and save sequence with partial failures, and the Word import parser and review screen).
 - Live integration needs the backend set up as in handover F.6 (User Secrets, migrations, an instructor
   account). If that is not available, say so; never claim untested integration works.
 - Finish with: implemented features, created/changed files, commands run and their real results,

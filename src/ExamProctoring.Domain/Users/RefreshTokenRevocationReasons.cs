@@ -16,7 +16,8 @@ public static class RefreshTokenRevocationReasons
     // Revoked, with every other session of the user, when the password was changed.
     public const string PasswordChanged = "password_changed";
 
-    // Revoked, with every other session of the user, when an admin issued a temporary password (D19).
+    // Revoked, with every other session of the user, when an admin issued a temporary password (D19). No longer written:
+    // the endpoint was replaced by the reset email (U-10); kept so older rows can still be read.
     public const string TemporaryPasswordIssued = "temporary_password_issued";
 
     // Revoked, with every other session of the user, when an admin deactivated the account (§6.3).
@@ -24,4 +25,10 @@ public static class RefreshTokenRevocationReasons
 
     // Revoked, with every other session of the user, when an admin reactivated the account (§6.3).
     public const string AccountReactivated = "account_reactivated";
+
+    // Revoked, with every other session of the user, when the password was reset with an emailed link.
+    public const string PasswordReset = "password_reset";
+
+    // Revoked, with every other session of the user, when an admin ended all sessions or changed the account's email.
+    public const string AdminRevoked = "admin_revoked";
 }

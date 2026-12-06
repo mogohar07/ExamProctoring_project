@@ -38,12 +38,31 @@ public sealed class CreateInstructorRequestValidatorTests
     public void InvalidEmail_IsRejected(string? email) =>
         AssertOnlyFieldFails(new CreateInstructorRequest("Mona Hassan", email), nameof(CreateInstructorRequest.Email));
 
+    // Phase 11 (TL-B, K2): the admin "create student" response has no password field at all, and does not print the
+    // Academic ID or email either.
     [Fact]
-    public void Response_DoesNotPrintTheTemporaryPassword()
+    public void StudentResponse_HasNoPasswordValue()
     {
-        var response = new CreateInstructorResponse(Guid.NewGuid(), "Mona", "mona@university.edu", "Instructor", "Secret-Temp-42", DateTimeOffset.UtcNow);
+        Assert.DoesNotContain(typeof(CreateStudentResponse).GetProperties(),
+            p => p.Name.Contains("Password", StringComparison.OrdinalIgnoreCase) && p.Name != nameof(CreateStudentResponse.InitialPassword));
+        var response = new CreateStudentResponse(Guid.NewGuid(), "Mona", "20231234@uni.test", "Student", "20231234", "Active", "national_id", null);
+        Assert.DoesNotContain("20231234", response.ToString());
+    }
 
-        Assert.DoesNotContain("Secret-Temp-42", response.ToString());
+    // TL-A (A8): the instructor response has no password field at all.
+    [Fact]
+    public void InstructorResponse_HasNoPasswordField() =>
+        Assert.DoesNotContain(typeof(CreateInstructorResponse).GetProperties(), p => p.Name.Contains("Password", StringComparison.OrdinalIgnoreCase));
+
+    [Fact]
+    public void CourseIds_AreOptional_AndMustBeIds()
+    {
+        Assert.True(_validator.Validate(new CreateInstructorRequest("Mona Hassan", "mona@university.edu")).IsValid);
+        Assert.True(_validator.Validate(new CreateInstructorRequest("Mona Hassan", "mona@university.edu", [Guid.NewGuid().ToString()])).IsValid);
+        AssertOnlyFieldFails(new CreateInstructorRequest("Mona Hassan", "mona@university.edu", ["not-an-id"]), nameof(CreateInstructorRequest.CourseIds));
+        AssertOnlyFieldFails(new CreateInstructorRequest("Mona Hassan", "mona@university.edu", [null]), nameof(CreateInstructorRequest.CourseIds));
+        var tooMany = Enumerable.Range(0, CreateInstructorRequest.MaxCourses + 1).Select(_ => (string?)Guid.NewGuid().ToString()).ToList();
+        AssertOnlyFieldFails(new CreateInstructorRequest("Mona Hassan", "mona@university.edu", tooMany), nameof(CreateInstructorRequest.CourseIds));
     }
 
     private void AssertOnlyFieldFails(CreateInstructorRequest request, string field)

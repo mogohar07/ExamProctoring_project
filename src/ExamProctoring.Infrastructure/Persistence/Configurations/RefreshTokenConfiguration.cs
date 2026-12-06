@@ -12,6 +12,8 @@ public class RefreshTokenConfiguration : IEntityTypeConfiguration<RefreshToken>
         // SHA-256 hex: always 64 ASCII characters.
         builder.Property(t => t.TokenHash).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsRequired();
         builder.Property(t => t.RevokedReason).HasMaxLength(50);
+        // "web" for a session opened on the exam website, otherwise null.
+        builder.Property(t => t.ClientKind).HasMaxLength(20).IsUnicode(false);
 
         builder.HasIndex(t => t.TokenHash).IsUnique();
         builder.HasIndex(t => t.UserId);

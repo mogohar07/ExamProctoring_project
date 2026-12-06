@@ -15,7 +15,7 @@ public sealed class QuestionRequestValidator : AbstractValidator<QuestionRequest
         RuleFor(r => r.Type)
             .Must(type => !string.IsNullOrWhiteSpace(type)).WithMessage("Type is required.")
             .Must(type => string.IsNullOrWhiteSpace(type) || QuestionRequest.ParseType(type) is not null)
-                .WithMessage("Type must be Mcq or Essay.");
+                .WithMessage("Type must be Mcq, Essay or Code.");
 
         RuleFor(r => r.Text)
             .Must(text => !string.IsNullOrWhiteSpace(text)).WithMessage("Text is required.")
@@ -42,8 +42,8 @@ public sealed class QuestionRequestValidator : AbstractValidator<QuestionRequest
                     .WithMessage($"An MCQ question needs at least {QuestionRules.MinMcqOptions} options.")
                 .Must(options => QuestionRules.HasAtMostOptions(AsOptions(options), settings.MaxMcqOptions))
                     .WithMessage(_ => $"An MCQ question can have at most {settings.MaxMcqOptions} options.")
-                .Must(options => QuestionRules.HasExactlyOneCorrectOption(AsOptions(options)))
-                    .WithMessage("An MCQ question needs exactly one correct option.")
+                .Must(options => QuestionRules.HasAtLeastOneCorrectOption(AsOptions(options)))
+                    .WithMessage("An MCQ question needs at least one correct option.")
                 // Blank texts are reported on the option itself, so only the others are compared here.
                 .Must(options => QuestionRules.HasDistinctOptionTexts(AsOptions(options).Where(o => o.Text.Length > 0)))
                     .WithMessage("Options must not repeat the same text.");
@@ -60,6 +60,51 @@ public sealed class QuestionRequestValidator : AbstractValidator<QuestionRequest
             RuleFor(r => r.Options)
                 .Must(options => options is null || options.Count == 0)
                     .WithMessage("An Essay question has no options."));
+
+        When(r => QuestionRequest.ParseType(r.Type) == QuestionType.Code, () =>
+        {
+            RuleFor(r => r.Options)
+                .Must(options => options is null || options.Count == 0)
+                    .WithMessage("A Code question has no options.");
+
+            RuleFor(r => r.Languages)
+                .Must(languages => languages is { Count: > 0 }).WithMessage("A Code question needs at least one language.")
+                .Must(languages => languages is null || languages.All(CodeLanguages.IsKnown))
+                    .WithMessage($"Languages must be among: {string.Join(", ", CodeLanguages.All)}.")
+                .Must(languages => languages is null || languages.Distinct().Count() == languages.Count)
+                    .WithMessage("Languages must not repeat.");
+
+            RuleFor(r => r.DefaultLanguage)
+                .Must((r, language) => language is null || (r.Languages?.Contains(language) ?? false))
+                    .WithMessage("The default language must be one of the allowed languages.");
+
+            RuleFor(r => r.StarterCode)
+                .Must(code => code is null || code.Length <= QuestionRequest.StarterCodeMaxLength)
+                    .WithMessage($"Starter code must be at most {QuestionRequest.StarterCodeMaxLength} characters.");
+
+            RuleFor(r => r.TimeLimitSeconds)
+                .Must(limit => limit is null or >= QuestionRequest.MinTimeLimitSeconds and <= QuestionRequest.MaxTimeLimitSeconds)
+                    .WithMessage($"Time limit must be between {QuestionRequest.MinTimeLimitSeconds} and {QuestionRequest.MaxTimeLimitSeconds} seconds.");
+
+            RuleFor(r => r.TestCases)
+                .Must(tests => tests is null || tests.Count <= QuestionRequest.MaxTestCases)
+                    .WithMessage($"A Code question can have at most {QuestionRequest.MaxTestCases} tests.");
+
+            RuleForEach(r => r.TestCases)
+                .NotNull().WithMessage("Test is required.")
+                .ChildRules(test =>
+                {
+                    test.RuleFor(t => t!.Input)
+                        .Must(input => input is null || input.Length <= CodeTestCase.InputMaxLength)
+                            .WithMessage($"Test input must be at most {CodeTestCase.InputMaxLength} characters.");
+                    test.RuleFor(t => t!.ExpectedOutput)
+                        .Must(output => output is not null).WithMessage("Expected output is required.")
+                        .Must(output => output is null || output.Length <= CodeTestCase.OutputMaxLength)
+                            .WithMessage($"Expected output must be at most {CodeTestCase.OutputMaxLength} characters.");
+                    test.RuleFor(t => t!.Weight)
+                        .Must(weight => weight is null or >= 1 and <= 100).WithMessage("Weight must be between 1 and 100.");
+                });
+        });
     }
 
     // The request's options as the Domain rules see them: trimmed text, a missing IsCorrect as false. Missing options are

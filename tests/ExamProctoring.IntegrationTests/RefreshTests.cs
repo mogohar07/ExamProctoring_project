@@ -43,7 +43,7 @@ public sealed class RefreshTests(ApiFactory factory)
         using var json = JsonDocument.Parse(body);
         var root = json.RootElement;
         Assert.Equal(
-            new[] { "tokenType", "accessToken", "accessTokenExpiresAt", "refreshToken", "refreshTokenExpiresAt", "mustChangePassword", "user" },
+            new[] { "tokenType", "accessToken", "accessTokenExpiresAt", "refreshToken", "refreshTokenExpiresAt", "mustChangePassword", "usesInitialPassword", "user" },
             root.EnumerateObject().Select(p => p.Name));
         Assert.Equal("Bearer", root.GetProperty("tokenType").GetString());
         Assert.False(root.GetProperty("mustChangePassword").GetBoolean());

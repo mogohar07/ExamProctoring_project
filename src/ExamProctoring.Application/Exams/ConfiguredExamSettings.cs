@@ -10,4 +10,9 @@ public sealed class ConfiguredExamSettings(IOptions<ExamOptions> options) : IExa
     public int WarningLimit => options.Value.WarningLimit;
 
     public int MaxMcqOptions => options.Value.MaxMcqOptions;
+
+    public int DefaultCodeTimeLimitSeconds => options.Value.DefaultCodeTimeLimitSeconds;
+
+
+    public int SubmissionGraceSeconds => options.Value.SubmissionGraceSeconds;
 }

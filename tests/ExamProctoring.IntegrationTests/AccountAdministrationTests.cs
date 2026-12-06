@@ -2,175 +2,146 @@ using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ExamProctoring.Application.Common;
+using ExamProctoring.Domain.Audit;
+using ExamProctoring.Domain.Notifications;
 using ExamProctoring.Domain.Users;
+using ExamProctoring.Infrastructure.Persistence;
 using ExamProctoring.IntegrationTests.TestSupport;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using static ExamProctoring.IntegrationTests.TestSupport.AuthApi;
 
 namespace ExamProctoring.IntegrationTests;
 
-// Admin actions on existing accounts (§6.3, §6.4, D18, D19, D21, D22): POST /api/admin/accounts/{id}/temporary-password,
+// Admin actions on existing accounts (§6.3, §6.4, D21, D22, U-10): POST /api/admin/accounts/{id}/password-reset,
 // /deactivate and /reactivate. The admin is the one seeded at startup (D20).
 [Collection(ApiCollection.Name)]
 public sealed partial class AccountAdministrationTests(ApiFactory factory)
 {
     private const string NewPassword = "Newpassw0rd";
 
-    private static readonly string[] Actions = ["temporary-password", "deactivate", "reactivate"];
+    private static readonly string[] Actions = ["password-reset", "deactivate", "reactivate"];
 
     private readonly AuthApi _api = new(factory);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // ---- Temporary password ----
+    // ---- Password reset email (U-10, Q18: replaces the temporary-password endpoint) ----
 
     [Theory]
     [InlineData(RoleNames.Student)]
     [InlineData(RoleNames.Instructor)]
-    public async Task TemporaryPassword_Returns200_WithThePasswordOnce_AndStoresOnlyItsHash(string role)
+    public async Task PasswordReset_Returns202_QueuesTheResetEmail_ReturnsNoPasswordOrLink_AndChangesNothingYet(string role)
     {
         var admin = await _api.AdminLoginAsync();
         var user = await _api.CreateUserAsync(role);
+        var session = await _api.LoginAsync(user);
         var now = DateTimeOffset.UtcNow.AddSeconds(1);
 
         HttpResponseMessage response;
         using (factory.Clock.FreezeAt(now))
-            response = await IssueTemporaryPasswordAsync(user.Id.ToString(), admin.AccessToken);
+            response = await SendPasswordResetAsync(user.Id.ToString(), admin.AccessToken);
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync(Ct);
         using var json = JsonDocument.Parse(body);
-        Assert.Equal(new[] { "temporaryPassword", "temporaryPasswordExpiresAt" }, json.RootElement.EnumerateObject().Select(p => p.Name));
-        Assert.Equal(now.AddHours(72), json.RootElement.GetProperty("temporaryPasswordExpiresAt").GetDateTimeOffset());
-        var temporaryPassword = json.RootElement.GetProperty("temporaryPassword").GetString()!;
-        Assert.Matches(TemporaryPasswordFormat(), temporaryPassword);
+        Assert.Equal(new[] { "message", "linkExpiresAt" }, json.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(now.AddMinutes(30), json.RootElement.GetProperty("linkExpiresAt").GetDateTimeOffset());
 
-        var stored = await _api.FindUserAsync(user.Id);
-        Assert.True(stored.MustChangePassword);
-        Assert.Equal(now.AddHours(72), stored.TemporaryPasswordExpiresAt);
-        Assert.NotEqual(user.SecurityStamp, stored.SecurityStamp);
-        Assert.NotEqual(temporaryPassword, stored.PasswordHash);
-        Assert.DoesNotContain(stored.PasswordHash!, body);
-        Assert.DoesNotContain(stored.SecurityStamp!, body);
+        // The link goes only to the owner's email, through the outbox, marked as sent by an Admin.
+        var email = Assert.Single(factory.Emails.To(user.Email!));
+        Assert.Equal(EmailKinds.AdminPasswordReset, email.Kind);
+        Assert.Equal(now.AddMinutes(30), email.ExpiresAt);
+        Assert.Contains("An Examora administrator sent you this link", email.TextBody);
+        var token = TokenFrom(email.TextBody);
+        Assert.DoesNotContain(token, body);
 
-        // Nothing else about the account changes: not its status, its status record or its role.
-        Assert.Equal(AccountStatus.Active, stored.AccountStatus);
-        Assert.Null(stored.StatusChangedAt);
-        Assert.Null(stored.StatusChangedById);
-        Assert.Null(stored.StatusReason);
-        Assert.Equal(user.FullName, stored.FullName);
-        Assert.Equal(user.Email, stored.Email);
-        await _api.WithUserManagerAsync(async userManager =>
+        await using (var scope = factory.Services.CreateAsyncScope())
         {
-            var account = (await userManager.FindByIdAsync(user.Id.ToString()))!;
-            Assert.True(await userManager.CheckPasswordAsync(account, temporaryPassword));
-            Assert.Equal(new[] { role }, await userManager.GetRolesAsync(account));
-        });
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var stored = await db.PasswordResetTokens.AsNoTracking().SingleAsync(t => t.UserId == user.Id, Ct);
+            Assert.Equal(TokenHashing.Sha256Hex(token), stored.TokenHash);
+            Assert.Equal(now.AddMinutes(30), stored.ExpiresAt);
+            var outbox = await db.EmailOutbox.AsNoTracking().SingleAsync(m => m.ToAddress == user.Email, Ct);
+            Assert.Equal(EmailOutboxStatus.Pending, outbox.Status);
+            Assert.Equal(EmailKinds.AdminPasswordReset, outbox.Kind);
+            Assert.Equal(now.AddMinutes(30), outbox.ExpiresAt);
+            Assert.DoesNotContain(token, outbox.ProtectedBody!);
+            var audit = await db.AuditLog.AsNoTracking().SingleAsync(a => a.Action == AuditActions.SendPasswordResetEmail && a.TargetId == user.Id.ToString(), Ct);
+            Assert.Equal(await _api.SeedAdminIdAsync(), audit.ActorId);
+            Assert.Null(audit.Details);
+        }
+
+        // Until the owner uses the link, the account, its password and its sessions stay as they were.
+        await AssertUnchangedAsync(user);
+        Assert.Equal(HttpStatusCode.OK, (await _api.RefreshAsync(session.RefreshToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _api.PostLoginAsync(user.Email!, Password)).StatusCode);
     }
 
     [Fact]
-    public async Task TemporaryPassword_EndsEverySession_ReplacesTheOldPassword_AndForcesAPasswordChange()
-    {
-        var admin = await _api.AdminLoginAsync();
-        var user = await _api.CreateUserAsync(RoleNames.Student);
-        var first = await _api.LoginAsync(user);
-        var second = await _api.LoginAsync(user);
-
-        var temporaryPassword = await TemporaryPasswordFromAsync(await IssueTemporaryPasswordAsync(user.Id.ToString(), admin.AccessToken));
-
-        // Old access tokens stop working on their next request, and every refresh token is revoked.
-        await AssertProblemAsync(await _api.GetAsync("/api/auth/me", first.AccessToken), HttpStatusCode.Unauthorized, ErrorCodes.TokenInvalid);
-        await AssertProblemAsync(await _api.RefreshAsync(first.RefreshToken), HttpStatusCode.Unauthorized, ErrorCodes.TokenInvalid);
-        await AssertProblemAsync(await _api.RefreshAsync(second.RefreshToken), HttpStatusCode.Unauthorized, ErrorCodes.TokenInvalid);
-        Assert.All(await _api.TokensOfUserAsync(user.Id),
-            t => Assert.Equal(RefreshTokenRevocationReasons.TemporaryPasswordIssued, t.RevokedReason));
-
-        // The old password no longer works; the temporary one does, limited to the password change.
-        await AssertProblemAsync(await _api.PostLoginAsync(user.Email!, Password), HttpStatusCode.Unauthorized, ErrorCodes.InvalidCredentials);
-        var login = await _api.PostLoginAsync(user.Email!, temporaryPassword);
-        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
-        using (var json = JsonDocument.Parse(await login.Content.ReadAsStringAsync(Ct)))
-            Assert.True(json.RootElement.GetProperty("mustChangePassword").GetBoolean());
-        var session = await SessionFromAsync(login);
-        await AssertProblemAsync(await _api.GetAsync("/test-only/authorization/student", session.AccessToken),
-            HttpStatusCode.Forbidden, ErrorCodes.PasswordChangeRequired);
-
-        var changed = await _api.ChangePasswordAsync(session.AccessToken, temporaryPassword, NewPassword);
-        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
-        Assert.Equal(HttpStatusCode.OK,
-            (await _api.GetAsync("/test-only/authorization/student", (await SessionFromAsync(changed)).AccessToken)).StatusCode);
-    }
-
-    [Fact]
-    public async Task TemporaryPassword_ExpiresAfterTheConfiguredHours()
+    public async Task PasswordReset_TheEmailedLink_SetsANewPassword_ClearsALockout_AndEndsEverySession()
     {
         var admin = await _api.AdminLoginAsync();
         var user = await _api.CreateUserAsync(RoleNames.Instructor);
+        var session = await _api.LoginAsync(user);
+        await _api.UpdateUserAsync(user.Id, u => { u.LockoutEnd = DateTimeOffset.UtcNow.AddMinutes(15); u.AccessFailedCount = 5; });
 
-        var temporaryPassword = await TemporaryPasswordFromAsync(await IssueTemporaryPasswordAsync(user.Id.ToString(), admin.AccessToken));
+        Assert.Equal(HttpStatusCode.Accepted, (await SendPasswordResetAsync(user.Id.ToString(), admin.AccessToken)).StatusCode);
+        var token = TokenFrom(Assert.Single(factory.Emails.To(user.Email!)).TextBody);
+        var reset = await _api.PostJsonAsync("/api/auth/reset-password", new { token, newPassword = NewPassword, confirmPassword = NewPassword });
 
-        using (factory.Clock.Advance(TimeSpan.FromHours(72) + TimeSpan.FromMinutes(1)))
-        {
-            await AssertProblemAsync(await _api.PostLoginAsync(user.Email!, temporaryPassword),
-                HttpStatusCode.Forbidden, ErrorCodes.TemporaryPasswordExpired);
-        }
-    }
-
-    [Fact]
-    public async Task TemporaryPassword_ClearsALockout()
-    {
-        var admin = await _api.AdminLoginAsync();
-        var user = await _api.CreateUserAsync(RoleNames.Student);
-        await _api.UpdateUserAsync(user.Id, u =>
-        {
-            u.LockoutEnd = DateTimeOffset.UtcNow.AddMinutes(15);
-            u.AccessFailedCount = 3;
-        });
-        await AssertProblemAsync(await _api.PostLoginAsync(user.Email!, Password), HttpStatusCode.Unauthorized, ErrorCodes.AccountLocked);
-
-        var temporaryPassword = await TemporaryPasswordFromAsync(await IssueTemporaryPasswordAsync(user.Id.ToString(), admin.AccessToken));
-
+        Assert.True(reset.IsSuccessStatusCode, $"Reset failed with {(int)reset.StatusCode}.");
+        await AssertProblemAsync(await _api.RefreshAsync(session.RefreshToken), HttpStatusCode.Unauthorized, ErrorCodes.TokenInvalid);
+        await AssertProblemAsync(await _api.PostLoginAsync(user.Email!, Password), HttpStatusCode.Unauthorized, ErrorCodes.InvalidCredentials);
+        Assert.Equal(HttpStatusCode.OK, (await _api.PostLoginAsync(user.Email!, NewPassword)).StatusCode);
         var stored = await _api.FindUserAsync(user.Id);
+        Assert.False(stored.MustChangePassword);
         Assert.Null(stored.LockoutEnd);
         Assert.Equal(0, stored.AccessFailedCount);
-        Assert.Equal(HttpStatusCode.OK, (await _api.PostLoginAsync(user.Email!, temporaryPassword)).StatusCode);
     }
 
     [Fact]
-    public async Task TemporaryPassword_OnADeactivatedAccount_LeavesItDeactivated_UntilItIsReactivated()
+    public async Task PasswordReset_OnADeactivatedAccount_Returns409AccountNotActive_AndSendsNothing()
     {
         var admin = await _api.AdminLoginAsync();
         var user = await _api.CreateUserAsync(RoleNames.Student);
         Assert.Equal(HttpStatusCode.NoContent, (await DeactivateAsync(user.Id.ToString(), admin.AccessToken, "Suspended")).StatusCode);
         var deactivated = await _api.FindUserAsync(user.Id);
 
-        var temporaryPassword = await TemporaryPasswordFromAsync(await IssueTemporaryPasswordAsync(user.Id.ToString(), admin.AccessToken));
+        await AssertProblemAsync(await SendPasswordResetAsync(user.Id.ToString(), admin.AccessToken), HttpStatusCode.Conflict, ErrorCodes.AccountNotActive);
 
-        var stored = await _api.FindUserAsync(user.Id);
-        Assert.Equal(AccountStatus.Deactivated, stored.AccountStatus);
-        Assert.Equal(deactivated.StatusChangedAt, stored.StatusChangedAt);
-        Assert.Equal("Suspended", stored.StatusReason);
-        await AssertProblemAsync(await _api.PostLoginAsync(user.Email!, temporaryPassword), HttpStatusCode.Forbidden, ErrorCodes.AccountDeactivated);
-
-        Assert.Equal(HttpStatusCode.NoContent, (await ReactivateAsync(user.Id.ToString(), admin.AccessToken)).StatusCode);
-        var login = await _api.PostLoginAsync(user.Email!, temporaryPassword);
-        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
-        using var json = JsonDocument.Parse(await login.Content.ReadAsStringAsync(Ct));
-        Assert.True(json.RootElement.GetProperty("mustChangePassword").GetBoolean());
+        Assert.Empty(factory.Emails.To(user.Email!));
+        Assert.Equal(0, await ResetTokenCountAsync(user.Id));
+        await AssertUnchangedAsync(deactivated);
     }
 
     [Fact]
-    public async Task TemporaryPassword_IsDifferentEachTime()
+    public async Task PasswordReset_SharesTheHourlyLimitWithForgotPassword_ThenReturns429()
     {
         var admin = await _api.AdminLoginAsync();
         var user = await _api.CreateUserAsync(RoleNames.Student);
 
-        var first = await TemporaryPasswordFromAsync(await IssueTemporaryPasswordAsync(user.Id.ToString(), admin.AccessToken));
-        var second = await TemporaryPasswordFromAsync(await IssueTemporaryPasswordAsync(user.Id.ToString(), admin.AccessToken));
+        Assert.Equal(HttpStatusCode.OK, (await _api.PostJsonAsync("/api/auth/forgot-password", new { email = user.Email })).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await SendPasswordResetAsync(user.Id.ToString(), admin.AccessToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await SendPasswordResetAsync(user.Id.ToString(), admin.AccessToken)).StatusCode);
+        await AssertProblemAsync(await SendPasswordResetAsync(user.Id.ToString(), admin.AccessToken),
+            HttpStatusCode.TooManyRequests, ErrorCodes.PasswordResetLimit);
 
-        Assert.NotEqual(first, second);
-        await AssertProblemAsync(await _api.PostLoginAsync(user.Email!, first), HttpStatusCode.Unauthorized, ErrorCodes.InvalidCredentials);
-        Assert.Equal(HttpStatusCode.OK, (await _api.PostLoginAsync(user.Email!, second)).StatusCode);
+        Assert.Equal(3, factory.Emails.To(user.Email!).Count);
+        Assert.Equal(3, await ResetTokenCountAsync(user.Id));
+    }
+
+    [Fact]
+    public async Task TheTemporaryPasswordEndpoint_NoLongerExists()
+    {
+        var admin = await _api.AdminLoginAsync();
+        var user = await _api.CreateUserAsync(RoleNames.Student);
+
+        var response = await _api.PostWithoutBodyAsync(ActionPath(user.Id.ToString(), "temporary-password"), admin.AccessToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.DoesNotContain("temporaryPassword", await response.Content.ReadAsStringAsync(Ct));
+        await AssertUnchangedAsync(user);
     }
 
     // ---- Deactivation ----
@@ -421,7 +392,7 @@ public sealed partial class AccountAdministrationTests(ApiFactory factory)
     }
 
     [Theory]
-    [InlineData("temporary-password")]
+    [InlineData("password-reset")]
     [InlineData("deactivate")]
     [InlineData("reactivate")]
     public async Task WithoutAToken_Returns401TokenInvalid(string action)
@@ -437,8 +408,16 @@ public sealed partial class AccountAdministrationTests(ApiFactory factory)
 
     private static string ActionPath(string id, string action) => $"/api/admin/accounts/{id}/{action}";
 
-    private Task<HttpResponseMessage> IssueTemporaryPasswordAsync(string id, string accessToken) =>
-        _api.PostWithoutBodyAsync(ActionPath(id, "temporary-password"), accessToken);
+    private Task<HttpResponseMessage> SendPasswordResetAsync(string id, string accessToken) =>
+        _api.PostWithoutBodyAsync(ActionPath(id, "password-reset"), accessToken);
+
+    private async Task<int> ResetTokenCountAsync(Guid userId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<AppDbContext>().PasswordResetTokens.CountAsync(t => t.UserId == userId, Ct);
+    }
+
+    private static string TokenFrom(string body) => Uri.UnescapeDataString(LinkToken().Match(body).Groups[1].Value);
 
     private Task<HttpResponseMessage> DeactivateAsync(string id, string accessToken, string? reason) =>
         _api.PostJsonAsync(ActionPath(id, "deactivate"), new { reason }, accessToken);
@@ -449,21 +428,17 @@ public sealed partial class AccountAdministrationTests(ApiFactory factory)
     // Each action with a request that would succeed on a manageable target.
     private Task<HttpResponseMessage> SendAsync(string action, string id, string? accessToken) => action switch
     {
-        "temporary-password" => _api.PostWithoutBodyAsync(ActionPath(id, action), accessToken),
+        "password-reset" => _api.PostWithoutBodyAsync(ActionPath(id, action), accessToken),
         "deactivate" => _api.PostJsonAsync(ActionPath(id, action), new { reason = "Testing" }, accessToken),
         _ => _api.PostWithoutBodyAsync(ActionPath(id, action), accessToken),
     };
 
-    private static async Task<string> TemporaryPasswordFromAsync(HttpResponseMessage response)
-    {
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
-        return json.RootElement.GetProperty("temporaryPassword").GetString()!;
-    }
-
-    // The account, its credentials, its status record and its sessions are exactly as they were.
+    // The account, its credentials, its status record and its sessions are exactly as they were, and no reset link was
+    // created for it (no reset token, no email).
     private async Task AssertUnchangedAsync(ApplicationUser before)
     {
+        if (before.Email is { } address && !factory.Emails.To(address).Any())
+            Assert.Equal(0, await ResetTokenCountAsync(before.Id));
         var stored = await _api.FindUserAsync(before.Id);
         Assert.Equal(before.SecurityStamp, stored.SecurityStamp);
         Assert.Equal(before.PasswordHash, stored.PasswordHash);
@@ -479,7 +454,6 @@ public sealed partial class AccountAdministrationTests(ApiFactory factory)
                 or RefreshTokenRevocationReasons.AccountReactivated);
     }
 
-    // 16 characters from the approved alphabet (no 0, O, 1, l, I).
-    [GeneratedRegex("^[A-HJ-NP-Za-km-z2-9]{16}$")]
-    private static partial Regex TemporaryPasswordFormat();
+    [GeneratedRegex(@"/reset-password\?token=([A-Za-z0-9_\-%]+)")]
+    private static partial Regex LinkToken();
 }
