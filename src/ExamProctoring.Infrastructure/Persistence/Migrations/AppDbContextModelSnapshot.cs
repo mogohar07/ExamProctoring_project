@@ -1212,6 +1212,10 @@ namespace ExamProctoring.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("ClientOccurredAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<decimal?>("Confidence")
+                        .HasPrecision(4, 3)
+                        .HasColumnType("decimal(4,3)");
+
                     b.Property<bool>("CountedAsWarning")
                         .HasColumnType("bit");
 
@@ -1240,6 +1244,10 @@ namespace ExamProctoring.Infrastructure.Persistence.Migrations
                         .HasMaxLength(40)
                         .IsUnicode(false)
                         .HasColumnType("varchar(40)");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
 
                     b.Property<DateTimeOffset>("ReceivedAt")
                         .HasColumnType("datetimeoffset");

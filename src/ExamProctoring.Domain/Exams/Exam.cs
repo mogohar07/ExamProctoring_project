@@ -67,7 +67,8 @@ public class Exam
     // Whether students may go back to earlier questions (the server rejects answers to earlier questions when false).
     public bool AllowBackNavigation { get; set; } = true;
 
-    // Who may take the exam (ExamAccessMode). Null until the instructor chooses; publishing requires a choice.
+    // Who may take the exam (ExamAccessMode). New exams start with CourseEnrollment and publishing sets it (Phase 12);
+    // the older modes remain only on exams published before Phase 12.
     public ExamAccessMode? AccessMode { get; set; }
 
     // Legacy (before 2026-12-02): every student of the subject was assigned. No longer gives access; the data migration

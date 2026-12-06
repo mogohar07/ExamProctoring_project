@@ -15,6 +15,11 @@ public enum ProctoringEventType
     VoiceDetected,
     CameraOrMicLost,
     HeartbeatMissed,
+
+    // Phase 13: reported by the exam client from the AI detection service's result (the server never invents a
+    // detection; it stores what the client reports, with the service's confidence and evidence reference).
+    PhoneDetected,
+    SpoofSuspected,
 }
 
 public enum ProctoringEventSource
@@ -35,6 +40,7 @@ public class ProctoringEvent
 {
     public const int DetailsMaxLength = 500;
     public const int NoteMaxLength = 1000;
+    public const int EvidenceReferenceMaxLength = 300;
 
     public Guid Id { get; set; }
 
@@ -56,6 +62,13 @@ public class ProctoringEvent
     public bool CountedAsWarning { get; set; }
 
     public string? Details { get; set; }
+
+    // Phase 13: the AI detection service's confidence for this detection (0 to 1), when the client reports one.
+    public decimal? Confidence { get; set; }
+
+    // Phase 13: an opaque reference to the evidence kept by the AI service or the exam client (for example a
+    // snapshot id). The server stores only this reference, never images, video or audio.
+    public string? EvidenceReference { get; set; }
 
     public IncidentDecision Decision { get; set; } = IncidentDecision.Pending;
 

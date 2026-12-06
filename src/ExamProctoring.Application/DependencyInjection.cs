@@ -48,7 +48,9 @@ public static class DependencyInjection
         services.AddScoped<Identity.IdentityVerificationService>();
         services.AddScoped<Practice.PracticeService>();
         services.AddScoped<Practice.PracticeGenerationService>();
+        services.AddScoped<QuestionGenerationService>();
         services.AddScoped<Notifications.NotificationService>();
+        services.AddScoped<Notifications.CourseExamNotifier>();
         services.AddScoped<Dashboards.DashboardService>();
 
         return services;

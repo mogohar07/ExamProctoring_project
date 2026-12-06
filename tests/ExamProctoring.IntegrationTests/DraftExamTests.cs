@@ -160,7 +160,7 @@ public sealed class DraftExamTests(ApiFactory factory)
         using var created = await JsonAsync(await PostAsync(token, Path, DraftExam(Mcq(marks: 2m), Essay(marks: null))));
         var examId = created.RootElement.GetProperty("exam").GetProperty("id").GetGuid();
         var essayId = created.RootElement.GetProperty("questions")[1].GetProperty("id").GetGuid();
-        await OpenToAllStudentsAsync(token, examId);
+        await PutInACourseAsync(token, examId);
 
         var refused = await Client(token).PostAsync($"/api/exams/{examId}/publish", null, Ct);
 
@@ -203,7 +203,7 @@ public sealed class DraftExamTests(ApiFactory factory)
         var examId = await CreateExamAsync(token);
         using var question = await JsonAsync(await PostAsync(token, $"/api/exams/{examId}/questions", Essay(marks: 5m)));
         var questionId = question.RootElement.GetProperty("id").GetGuid();
-        await OpenToAllStudentsAsync(token, examId);
+        await PutInACourseAsync(token, examId);
         Assert.Equal(HttpStatusCode.OK, (await Client(token).PostAsync($"/api/exams/{examId}/publish", null, Ct)).StatusCode);
 
         var added = await PostAsync(token, $"/api/exams/{examId}/questions", Essay(marks: null));
@@ -277,12 +277,16 @@ public sealed class DraftExamTests(ApiFactory factory)
         return (user.Id, (await _api.LoginAsync(user)).AccessToken);
     }
 
-    // Publishing needs an access mode with at least one active student.
-    private async Task OpenToAllStudentsAsync(string token, Guid examId)
+    // Publishing needs a course with at least one active enrolled student (Phase 12, TL-E): the exam is put in a course
+    // taught by its instructor, with one student enrolled.
+    private async Task PutInACourseAsync(string token, Guid examId)
     {
-        await _api.CreateUserAsync(RoleNames.Student);
-        var response = await Client(token).PutAsJsonAsync($"/api/exams/{examId}/assignments", new { accessMode = "AllActiveStudents" }, Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var student = await _api.CreateUserAsync(RoleNames.Student);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var exam = await db.Exams.SingleAsync(e => e.Id == examId, Ct);
+        exam.SubjectId = await CourseSeeding.SeedCourseAsync(factory, exam.InstructorId, student.Id);
+        await db.SaveChangesAsync(Ct);
     }
 
     private HttpClient Client(string token)

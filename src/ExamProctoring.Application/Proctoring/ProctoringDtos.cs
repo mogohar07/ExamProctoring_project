@@ -5,7 +5,14 @@ public sealed record ConsentRequest(bool? Accepted);
 public sealed record ConsentResponse(Guid ExamId, DateTimeOffset ConsentedAt);
 
 // POST /api/attempts/{id}/events. Type is one of ProctoringEventType except HeartbeatMissed (server only).
-public sealed record ProctoringEventRequest(string? Type, DateTimeOffset? OccurredAt, string? Details);
+// Confidence (0 to 1) and EvidenceReference (Phase 13) are optional: the AI detection service's score and its reference
+// to the evidence it keeps. The server never stores images, video or audio.
+public sealed record ProctoringEventRequest(string? Type, DateTimeOffset? OccurredAt, string? Details)
+{
+    public decimal? Confidence { get; init; }
+
+    public string? EvidenceReference { get; init; }
+}
 
 // What the exam page shows: the warning count against the limit, and whether the attempt was just terminated.
 public sealed record ProctoringStateResponse(Guid AttemptId, int WarningCount, int WarningLimit, bool Terminated, string Status, DateTimeOffset ServerNow, int RemainingSeconds);
@@ -27,7 +34,13 @@ public sealed record IncidentResponse(
     string? Details,
     string Decision,
     DateTimeOffset? DecidedAt,
-    string? DecisionNote);
+    string? DecisionNote)
+{
+    // Phase 13: the AI detection service's confidence (0 to 1) and evidence reference, when the client sent them.
+    public decimal? Confidence { get; init; }
+
+    public string? EvidenceReference { get; init; }
+}
 
 public sealed record IncidentListQuery(string? ExamId, string? AttemptId, string? Decision, int? Page, int? PageSize);
 

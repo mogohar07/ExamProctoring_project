@@ -66,6 +66,8 @@ public class ProctoringEventConfiguration : IEntityTypeConfiguration<ProctoringE
         builder.Property(e => e.Decision).HasConversion<string>().HasMaxLength(20).IsUnicode(false);
         builder.Property(e => e.Details).HasMaxLength(ProctoringEvent.DetailsMaxLength);
         builder.Property(e => e.DecisionNote).HasMaxLength(ProctoringEvent.NoteMaxLength);
+        builder.Property(e => e.Confidence).HasPrecision(4, 3);
+        builder.Property(e => e.EvidenceReference).HasMaxLength(ProctoringEvent.EvidenceReferenceMaxLength);
         builder.HasIndex(e => new { e.AttemptId, e.ReceivedAt });
         builder.HasOne<ExamAttempt>().WithMany().HasForeignKey(e => e.AttemptId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.DecidedById).OnDelete(DeleteBehavior.Restrict);

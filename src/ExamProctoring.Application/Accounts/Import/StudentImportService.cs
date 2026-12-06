@@ -35,6 +35,7 @@ public sealed class StudentImportService(
     IStudentSpreadsheet spreadsheet,
     StudentAccountProvisioner provisioner,
     AuditTrail audit,
+    Notifications.CourseExamNotifier courseExams,
     IClock clock,
     ICurrentUser currentUser,
     ILogger<StudentImportService> logger)
@@ -187,6 +188,11 @@ public sealed class StudentImportService(
             await transaction.RollbackAsync(CancellationToken.None);
             throw;
         }
+
+        // Phase 12 (Q14): newly enrolled students get the course's published exams and their notification.
+        await courseExams.StudentsEnrolledAsync(subject.Id, rows
+            .Where(r => r.StudentId is not null && r.Action is StudentImportOutcomes.Created or StudentImportOutcomes.Enrolled or StudentImportOutcomes.Linked)
+            .Select(r => r.StudentId!.Value).ToList());
 
         var result = Summarize(rows);
         logger.LogInformation(

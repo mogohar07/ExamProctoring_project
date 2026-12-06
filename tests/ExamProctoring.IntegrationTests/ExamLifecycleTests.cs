@@ -100,7 +100,8 @@ public sealed class ExamLifecycleTests(ApiFactory factory)
         var (instructor, token) = await InstructorAsync();
         var exam = await InsertExamAsync(instructor.Id);
         await InsertQuestionAsync(exam.Id, 1);
-        var settings = new { requireIdentityVerification = true, allowBackNavigation = true };
+        // The settings replace the course too, so it is sent again (publishing needs it, Phase 12).
+        var settings = new { requireIdentityVerification = true, allowBackNavigation = true, subjectId = exam.SubjectId };
 
         factory.Faces.Enabled = true;
         try
@@ -549,8 +550,12 @@ public sealed class ExamLifecycleTests(ApiFactory factory)
     private static async Task<JsonDocument> JsonAsync(HttpResponseMessage response) =>
         JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
 
+    // Phase 12 (TL-E): the exam is in a course taught by the instructor, with one active student enrolled, so it can be
+    // published (a published exam goes to the students enrolled in its course).
     private async Task<Exam> InsertExamAsync(Guid instructorId, Action<Exam>? change = null)
     {
+        var student = await _api.CreateUserAsync(RoleNames.Student);
+        var course = await CourseSeeding.SeedCourseAsync(factory, instructorId, student.Id);
         var exam = new Exam
         {
             Id = Guid.NewGuid(),
@@ -559,7 +564,8 @@ public sealed class ExamLifecycleTests(ApiFactory factory)
             StartsAt = InADay(),
             DurationMinutes = 60,
             WarningLimit = 20,
-            AccessMode = ExamAccessMode.AllActiveStudents,
+            SubjectId = course,
+            AccessMode = ExamAccessMode.CourseEnrollment,
         };
         change?.Invoke(exam);
         await SaveAsync(db => db.Exams.Add(exam));

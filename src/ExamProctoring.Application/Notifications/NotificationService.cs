@@ -99,6 +99,23 @@ public sealed class NotificationService(
             ];
         });
 
+    // Phase 13, once per attempt: the attempt was terminated at the proctoring warning limit. Sent to every instructor
+    // who manages the exam (the course's current instructors, or the owner of an exam with no course). Names the
+    // number of warnings only: no student identity documents, images or scores.
+    public Task ProctoringAlertAsync(Guid attemptId) =>
+        SafelyAsync(NotificationTypes.ProctoringAlert, async () =>
+        {
+            if (await db.Notifications.AnyAsync(n => n.AttemptId == attemptId && n.Type == NotificationTypes.ProctoringAlert))
+                return [];
+            var row = await AttemptWithExamAsync(attemptId);
+            if (row is null)
+                return [];
+            var warnings = await db.ExamAttempts.Where(a => a.Id == attemptId).Select(a => a.WarningCount).SingleAsync(CancellationToken.None);
+            var instructors = await InstructorExamScope.InstructorsOf(db, row.ExamId).ToListAsync(CancellationToken.None);
+            return instructors.Select(id => New(id, NotificationTypes.ProctoringAlert, $"Attempt terminated: {row.Title}",
+                $"A student's attempt was ended after {warnings} proctoring warning(s). Review its incidents.", row.ExamId, attemptId)).ToList();
+        });
+
     // Once per attempt: a submitted attempt has answers that wait for the instructor (essays, or code answers that the
     // code-execution service cannot score). Sent to every instructor who may grade it: the course's current instructors,
     // or the creator of an exam with no course (Q8, Q17).

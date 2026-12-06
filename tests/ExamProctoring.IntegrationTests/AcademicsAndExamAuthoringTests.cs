@@ -113,21 +113,38 @@ public sealed class AcademicsAndExamAuthoringTests(ApiFactory factory)
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/groups/{groupId}/students", token, new { userIds = new[] { groupStudent.Id } })).StatusCode);
         var exam = await CreateExamAsync(token);
 
+        // Phase 12 (TL-E, U-4): a new exam goes to the students enrolled in its course; nobody picks students or groups.
         var emptyResponse = await _api.GetAsync($"/api/exams/{exam}/assignments", token);
         Assert.True(emptyResponse.StatusCode == HttpStatusCode.OK, await emptyResponse.Content.ReadAsStringAsync(Ct));
         var empty = (await JsonAsync(emptyResponse)).RootElement;
         Assert.False(empty.GetProperty("openToAllStudents").GetBoolean());
-        Assert.Equal(JsonValueKind.Null, empty.GetProperty("accessMode").ValueKind);
+        Assert.Equal("CourseEnrollment", empty.GetProperty("accessMode").GetString());
+        using (await AssertProblemAsync(
+            await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { studentIds = new[] { student.Id }, groupIds = new[] { groupId } }),
+            HttpStatusCode.Conflict, ErrorCodes.ExamAudienceByCourse)) { }
+
+        // An exam published before Phase 12 keeps its chosen audience, which can still be changed within the instructor's
+        // scope until the exam ends.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.Exams.Where(e => e.Id == exam).ExecuteUpdateAsync(x => x
+                .SetProperty(e => e.Status, ExamStatus.Published)
+                .SetProperty(e => e.PublishedAt, DateTimeOffset.UtcNow)
+                .SetProperty(e => e.AccessMode, ExamAccessMode.SpecificStudents), Ct);
+        }
 
         var set = await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { studentIds = new[] { student.Id }, groupIds = new[] { groupId } });
         Assert.Equal(HttpStatusCode.OK, set.StatusCode);
         var root = (await JsonAsync(set)).RootElement;
-        // No mode chosen yet: the stored students and groups give nobody access.
-        Assert.Equal(0, root.GetProperty("eligibleStudentCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("eligibleStudentCount").GetInt32());
         set = await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { accessMode = "SpecificGroups", studentIds = new[] { student.Id }, groupIds = new[] { groupId } });
         root = (await JsonAsync(set)).RootElement;
         Assert.Equal(1, root.GetProperty("eligibleStudentCount").GetInt32());
         Assert.False(root.GetProperty("openToAllStudents").GetBoolean());
+        using (await AssertProblemAsync(
+            await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { accessMode = "CourseEnrollment", groupIds = new[] { groupId } }),
+            HttpStatusCode.Conflict, ErrorCodes.ExamAudienceByCourse)) { }
 
         using (var problem = await AssertProblemAsync(
             await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { studentIds = new[] { outsider.Id } }),

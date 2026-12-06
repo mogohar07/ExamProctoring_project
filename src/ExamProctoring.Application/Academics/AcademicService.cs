@@ -21,6 +21,7 @@ public sealed class AcademicService(
     IValidator<AcademicListQuery> listValidator,
     IValidator<SubjectListQuery> subjectListValidator,
     AuditTrail audit,
+    Notifications.CourseExamNotifier courseExams,
     IClock clock,
     ICurrentUser currentUser,
     ILogger<AcademicService> logger)
@@ -614,6 +615,9 @@ public sealed class AcademicService(
 
         if (isSubject && role == RoleNames.Instructor)
             await FillResponsibleInstructorsAsync([id], ct);
+        // Phase 12 (Q14): newly enrolled students get the course's published exams and their notification.
+        if (isSubject && role == RoleNames.Student)
+            await courseExams.StudentsEnrolledAsync(id, ids.Except(existing).ToList());
 
         return Result<MembersResult>.Success(new MembersResult(ids.Count - existing.Count, existing.Count));
     }

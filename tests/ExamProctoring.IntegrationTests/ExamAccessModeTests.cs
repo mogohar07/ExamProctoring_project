@@ -13,8 +13,9 @@ using static ExamProctoring.IntegrationTests.TestSupport.AuthApi;
 
 namespace ExamProctoring.IntegrationTests;
 
-// Exam access chosen by the instructor (2026-12-02): SpecificStudents, SpecificGroups or AllActiveStudents. No mode means
-// nobody; publishing needs a mode with at least one active student; a published exam cannot lose its whole audience.
+// Exam access chosen by the instructor (2026-12-02): SpecificStudents, SpecificGroups or AllActiveStudents. From Phase 12
+// these modes remain only on exams published before Phase 12 (new exams use CourseEnrollment, CourseExamDistributionTests),
+// so these tests start from such an exam. No mode means nobody; a published exam cannot lose its whole audience.
 [Collection(ApiCollection.Name)]
 public sealed class ExamAccessModeTests(ApiFactory factory)
 {
@@ -23,28 +24,22 @@ public sealed class ExamAccessModeTests(ApiFactory factory)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task NewExam_HasNoMode_IsInvisibleToStudents_AndCannotBePublished()
+    public async Task ExamWithNoMode_IsInvisibleToStudents_AndItsAudienceCannotBePicked()
     {
-        var (instructor, token) = await InstructorAsync();
+        var (_, token) = await InstructorAsync();
         var student = await _api.CreateUserAsync(RoleNames.Student);
         var exam = await CreatePublishableExamAsync(token);
 
-        var details = (await JsonAsync(await _api.GetAsync($"/api/exams/{exam}", token))).RootElement;
-        Assert.Equal(JsonValueKind.Null, details.GetProperty("accessMode").ValueKind);
+        // Old data: published with no mode. No student sees it, and the instructor cannot pick an audience for it.
+        await SetAsync(exam, e => { e.Status = ExamStatus.Published; e.PublishedAt = DateTimeOffset.UtcNow; e.AccessMode = null; });
         var assignments = (await JsonAsync(await _api.GetAsync($"/api/exams/{exam}/assignments", token))).RootElement;
         Assert.Equal(JsonValueKind.Null, assignments.GetProperty("accessMode").ValueKind);
         Assert.False(assignments.GetProperty("openToAllStudents").GetBoolean());
         Assert.Equal(0, assignments.GetProperty("eligibleStudentCount").GetInt32());
-
-        using (var problem = await AssertProblemAsync(await SendAsync(HttpMethod.Post, $"/api/exams/{exam}/publish", token),
-            HttpStatusCode.Conflict, ErrorCodes.ExamAudienceRequired))
-            Assert.Contains("Choose who may take this exam", problem.RootElement.GetProperty("detail").GetString());
-        Assert.Equal("Draft", await StatusAsync(exam));
-
-        // Even if it were published without a mode (old data), no student would see it.
-        await SetAsync(exam, e => { e.Status = ExamStatus.Published; e.PublishedAt = DateTimeOffset.UtcNow; });
         Assert.False(await HasAccessAsync(student, exam));
-        _ = instructor;
+        using (await AssertProblemAsync(await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { accessMode = "AllActiveStudents" }),
+            HttpStatusCode.Conflict, ErrorCodes.ExamAudienceByCourse)) { }
+        Assert.False(await HasAccessAsync(student, exam));
     }
 
     [Fact]
@@ -54,21 +49,19 @@ public sealed class ExamAccessModeTests(ApiFactory factory)
         var (groupId, groupMember) = await GroupWithMemberAsync(instructor.Id, token);
         var direct = await StudentInScopeAsync(groupId, token);
         var exam = await CreatePublishableExamAsync(token);
+        await PublishedBeforePhase12Async(exam, ExamAccessMode.SpecificStudents);
 
-        // Mode chosen, nobody selected: publish refused.
-        var set = await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { accessMode = "SpecificStudents", groupIds = new[] { groupId } });
-        Assert.Equal(HttpStatusCode.OK, set.StatusCode);
-        Assert.Equal(0, (await JsonAsync(set)).RootElement.GetProperty("eligibleStudentCount").GetInt32());
-        using (var problem = await AssertProblemAsync(await SendAsync(HttpMethod.Post, $"/api/exams/{exam}/publish", token),
+        // Mode kept, nobody selected: refused, because the published exam would have nobody.
+        using (var problem = await AssertProblemAsync(
+            await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { accessMode = "SpecificStudents", groupIds = new[] { groupId } }),
             HttpStatusCode.Conflict, ErrorCodes.ExamAudienceRequired))
             Assert.Contains("at least one active student", problem.RootElement.GetProperty("detail").GetString());
 
         // Students listed without accessMode: the mode is kept.
-        set = await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { studentIds = new[] { direct.Id }, groupIds = new[] { groupId } });
+        var set = await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { studentIds = new[] { direct.Id }, groupIds = new[] { groupId } });
         var root = (await JsonAsync(set)).RootElement;
         Assert.Equal("SpecificStudents", root.GetProperty("accessMode").GetString());
         Assert.Equal(1, root.GetProperty("eligibleStudentCount").GetInt32());
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/exams/{exam}/publish", token)).StatusCode);
 
         Assert.True(await HasAccessAsync(direct, exam));
         Assert.False(await HasAccessAsync(groupMember, exam));
@@ -81,29 +74,32 @@ public sealed class ExamAccessModeTests(ApiFactory factory)
         var (groupId, groupMember) = await GroupWithMemberAsync(instructor.Id, token);
         var (_, direct) = await GroupWithMemberAsync(instructor.Id, token); // in another group of the instructor
         var exam = await CreatePublishableExamAsync(token);
+        await PublishedBeforePhase12Async(exam, ExamAccessMode.SpecificStudents, direct.Id);
 
         var set = await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token,
             new { accessMode = "SpecificGroups", studentIds = new[] { direct.Id }, groupIds = new[] { groupId } });
         Assert.Equal(HttpStatusCode.OK, set.StatusCode);
         Assert.Equal(1, (await JsonAsync(set)).RootElement.GetProperty("eligibleStudentCount").GetInt32());
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/exams/{exam}/publish", token)).StatusCode);
 
         Assert.True(await HasAccessAsync(groupMember, exam));
         Assert.False(await HasAccessAsync(direct, exam));
     }
 
     [Fact]
-    public async Task SpecificGroups_WithOnlyEmptyGroups_CannotBePublished()
+    public async Task SpecificGroups_WithOnlyEmptyGroups_IsRefused()
     {
         var (instructor, token) = await InstructorAsync();
         var (groupId, member) = await GroupWithMemberAsync(instructor.Id, token);
         await RemoveFromGroupAsync(groupId, member.Id);
         var exam = await CreatePublishableExamAsync(token);
-        await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { accessMode = "SpecificGroups", groupIds = new[] { groupId } });
+        var assigned = await _api.CreateUserAsync(RoleNames.Student);
+        await PublishedBeforePhase12Async(exam, ExamAccessMode.SpecificStudents, assigned.Id);
 
-        using (var problem = await AssertProblemAsync(await SendAsync(HttpMethod.Post, $"/api/exams/{exam}/publish", token),
+        using (var problem = await AssertProblemAsync(
+            await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { accessMode = "SpecificGroups", groupIds = new[] { groupId } }),
             HttpStatusCode.Conflict, ErrorCodes.ExamAudienceRequired))
-            Assert.Contains("group with an active student", problem.RootElement.GetProperty("detail").GetString());
+            Assert.Contains("at least one active student", problem.RootElement.GetProperty("detail").GetString());
+        Assert.True(await HasAccessAsync(assigned, exam));
     }
 
     [Fact]
@@ -113,10 +109,11 @@ public sealed class ExamAccessModeTests(ApiFactory factory)
         var anyStudent = await _api.CreateUserAsync(RoleNames.Student);
         var deactivated = await _api.CreateUserAsync(RoleNames.Student);
         var exam = await CreatePublishableExamAsync(token);
+        await PublishedBeforePhase12Async(exam, ExamAccessMode.AllActiveStudents);
 
-        var before = (await JsonAsync(await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { accessMode = "AllActiveStudents" }))).RootElement;
+        var before = (await JsonAsync(await _api.GetAsync($"/api/exams/{exam}/assignments", token))).RootElement;
         Assert.True(before.GetProperty("openToAllStudents").GetBoolean());
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/exams/{exam}/publish", token)).StatusCode);
+        Assert.Equal("AllActiveStudents", before.GetProperty("accessMode").GetString());
         Assert.True(await HasAccessAsync(anyStudent, exam));
 
         var deactivatedToken = (await _api.LoginAsync(deactivated)).AccessToken;
@@ -134,8 +131,7 @@ public sealed class ExamAccessModeTests(ApiFactory factory)
         var (groupId, _) = await GroupWithMemberAsync(instructor.Id, token);
         var student = await StudentInScopeAsync(groupId, token);
         var exam = await CreatePublishableExamAsync(token);
-        await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { accessMode = "SpecificStudents", studentIds = new[] { student.Id } });
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/exams/{exam}/publish", token)).StatusCode);
+        await PublishedBeforePhase12Async(exam, ExamAccessMode.SpecificStudents, student.Id);
 
         using (await AssertProblemAsync(await SendAsync(HttpMethod.Put, $"/api/exams/{exam}/assignments", token, new { studentIds = Array.Empty<Guid>() }),
             HttpStatusCode.Conflict, ErrorCodes.ExamAudienceRequired)) { }
@@ -179,6 +175,20 @@ public sealed class ExamAccessModeTests(ApiFactory factory)
         });
         Assert.True(question.IsSuccessStatusCode, await question.Content.ReadAsStringAsync(Ct));
         return exam;
+    }
+
+    // The exam as an exam published before Phase 12 with an instructor-chosen mode, optionally with students assigned
+    // directly (rows written as the AddExamAccessMode migration left them).
+    private async Task PublishedBeforePhase12Async(Guid examId, ExamAccessMode mode, params Guid[] students)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var exam = await db.Exams.SingleAsync(e => e.Id == examId, Ct);
+        exam.Status = ExamStatus.Published;
+        exam.PublishedAt = DateTimeOffset.UtcNow;
+        exam.AccessMode = mode;
+        db.ExamStudentAssignments.AddRange(students.Select(s => new ExamStudentAssignment { ExamId = examId, StudentId = s, AssignedAt = DateTimeOffset.UtcNow }));
+        await db.SaveChangesAsync(Ct);
     }
 
     // A group of the instructor with one student.

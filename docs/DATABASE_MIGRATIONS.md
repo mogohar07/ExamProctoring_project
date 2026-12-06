@@ -20,6 +20,8 @@ The API never applies migrations by itself. Apply them explicitly, after a backu
 | `20261204220512_AddEmailOutboxAndCourseDetails` | **Phase 8.** Email outbox table; course details and archiving on `Subjects`. Additive, with one data step. See below. **Not applied to any real database yet.** |
 | `20261205185739_AddInstructorActivationAndCourseResponsibility` | **Phase 10.** Instructor activation links, responsible instructor, exam owner. Additive, with data steps. See below. **Not applied to any real database yet.** |
 | `20261206091823_AddAcademicIdentityAndImportHistory` | **Phase 11.** Academic identity on accounts, import history, email confirmation, enrollment status. Additive only. See below. **Not applied to any real database yet.** |
+| `20261206141940_AddCourseExamDistribution` | **Phase 12.** Exams go to every student actively enrolled in their course. Data only (Draft exams get `AccessMode = CourseEnrollment`), no schema change. See below. **Not applied to any real database yet.** |
+| `20261206150709_AddProctoringEvidence` | **Phase 13.** AI detections keep the service's confidence and evidence reference: two nullable columns on `ProctoringEvents`. Additive only. See below. **Not applied to any real database yet.** |
 
 ### AddAccountsAcademicsAndExamAuthoring (additive only)
 
@@ -302,6 +304,88 @@ becoming `Active`, and the student counts; the idempotent script ran twice in a 
 afterwards all 23 enrollments were `Active` with no batch, all 804 accounts had `UsesInitialPassword = 0` and no
 academic identity, both unique indexes had their filters, and `dotnet ef migrations has-pending-model-changes` reported
 no difference between the model and the migrations. The full integration suite (885 tests) runs against this migration.
+
+### AddCourseExamDistribution (data only)
+
+Migration `20261206141940_AddCourseExamDistribution` (Phase 12: course-based exam distribution, TL-E, U-4, U-7, Q14).
+
+Exact changes:
+
+- **Schema:** none. `Exams.AccessMode` is already a `varchar(30)` string; the new value `CourseEnrollment` fits it, and
+  `dotnet ef migrations add` produced an empty migration with an unchanged model snapshot.
+- **Data (`Up`):** `UPDATE [Exams] SET [AccessMode] = N'CourseEnrollment' WHERE [Status] = N'Draft' AND ([AccessMode] IS NULL
+  OR [AccessMode] <> N'CourseEnrollment')`. Published, Cancelled and ended exams keep the audience chosen before Phase 12
+  until they end (decision of 6 December 2026: no student gains or loses an exam that is already published). No row is
+  deleted: `ExamStudentAssignments`, `ExamGroupAssignments`, groups, enrollments, attempts, notifications and Phase 7
+  practice exams are not touched.
+- **`Down`:** every exam with `CourseEnrollment` goes back to `NULL` (no audience), because the pre-Phase 12 code does not
+  know that value. The modes the drafts had before `Up` are not restored, and an exam **published** with
+  `CourseEnrollment` after Phase 12 loses its audience on a downgrade (its students stop seeing it until an instructor
+  chooses a mode again). Do not roll back on a database where exams were published after Phase 12.
+
+What the code does with it (not stored by the migration): publishing needs a course with at least one active enrolled
+student and always sets `CourseEnrollment`; `PUT /api/exams/{id}/assignments` only works on exams published before
+Phase 12; a student enrolled after publication gets the exam and one "new exam" notification; a student removed from the
+course keeps only an exam they already started.
+
+Files:
+
+- Idempotent SQL script (from `AddAcademicIdentityAndImportHistory` to this migration):
+  `docs/migrations/20261206_AddCourseExamDistribution.sql`.
+- Read-only impact report: `docs/migrations/20261206_AddCourseExamDistribution_impact_report.sql`. Only `SELECT`s inside
+  a transaction that is rolled back; counts only. Sections: migration state; exams by status and access mode, now and
+  after; drafts that have no course or whose course has no active student (they cannot be published until that is
+  fixed); published exams that keep their pre-Phase 12 audience; counts left unchanged, Phase 7 practice exams included.
+
+```powershell
+# Read-only: changes nothing.
+sqlcmd -S localhost -E -d <YourDatabase> -I -i docs\migrations\20261206_AddCourseExamDistribution_impact_report.sql
+```
+
+Verified 2026-12-06 on the disposable `ExamProctoring_Tests` database only (local Docker SQL Server), filled with the data
+the integration suite leaves: `dotnet ef database update` back to `AddAcademicIdentityAndImportHistory` (`Down`) ran
+without errors; the impact report showed "not applied", 188 drafts going to `CourseEnrollment` (159 of them with no course,
+8 whose course has no active student), 30 published exams keeping a pre-Phase 12 mode, and the unchanged counts (29
+direct and 4 group assignments, 81 enrollments, 19 attempts, 21 practice exams, 32 notifications); the idempotent script
+ran twice in a row with no errors (188 rows the first time, none the second, one history row); the report afterwards
+showed every draft on `CourseEnrollment`, the other rows and every count unchanged; `dotnet ef migrations
+has-pending-model-changes` reported no difference. The `Down` run also confirmed the documented downgrade loss: the 31
+exams published with `CourseEnrollment` by the test suite went back to no audience. The full integration suite (890
+tests) runs against this migration.
+
+### AddProctoringEvidence (additive only)
+
+Migration `20261206150709_AddProctoringEvidence` (Phase 13: AI detections such as `PhoneDetected` and `SpoofSuspected`
+keep what the AI detection service reported).
+
+Exact changes:
+
+- **Schema:** `ProctoringEvents.Confidence` `decimal(4,3) NULL` (the service's confidence, 0 to 1) and
+  `ProctoringEvents.EvidenceReference` `nvarchar(300) NULL` (an opaque reference to the evidence the AI service or the
+  client keeps; the API stores no image, video or audio). No index, no constraint, no default.
+- **Data:** none. Existing events keep `NULL` in both columns. The new event types are stored as text in the existing
+  `EventType` column (`varchar(40)`), so they need no schema change.
+- **`Down`:** drops both columns (the confidence and evidence references recorded after Phase 13 are lost; the events
+  themselves stay).
+
+Files:
+
+- Idempotent SQL script (from `AddCourseExamDistribution` to this migration):
+  `docs/migrations/20261206_AddProctoringEvidence.sql`.
+- Read-only impact report: `docs/migrations/20261206_AddProctoringEvidence_impact_report.sql` (counts only, inside a
+  transaction that is rolled back).
+
+```powershell
+# Read-only: changes nothing.
+sqlcmd -S localhost -E -d <YourDatabase> -I -i docs\migrations\20261206_AddProctoringEvidence_impact_report.sql
+```
+
+Verified 2026-12-06 on the disposable `ExamProctoring_Tests` database only (local Docker SQL Server): `dotnet ef
+database update` back to `AddCourseExamDistribution` (`Down`) ran without errors; the impact report showed "not applied",
+both columns "will be added" and the row counts; the idempotent script ran twice in a row with no errors (the second run
+changed nothing, one history row); the report afterwards showed "already applied", both columns present and the same
+counts, with no event holding a value in the new columns; `dotnet ef migrations has-pending-model-changes` reported no
+difference. The full integration suite (894 tests) runs against this migration.
 
 ## Applying (Windows, development database)
 
