@@ -30,6 +30,8 @@ public static class ErrorResults
         [ErrorCodes.QuestionNotFound] = StatusCodes.Status404NotFound,
         [ErrorCodes.ExamNotPublishable] = StatusCodes.Status409Conflict,
         [ErrorCodes.ExamAudienceRequired] = StatusCodes.Status409Conflict,
+        [ErrorCodes.ExamCourseRequired] = StatusCodes.Status409Conflict,
+        [ErrorCodes.ExamAudienceByCourse] = StatusCodes.Status409Conflict,
         [ErrorCodes.StudentImportHasErrors] = StatusCodes.Status422UnprocessableEntity,
         [ErrorCodes.ExamNotUnpublishable] = StatusCodes.Status409Conflict,
         [ErrorCodes.ExamNotCancellable] = StatusCodes.Status409Conflict,

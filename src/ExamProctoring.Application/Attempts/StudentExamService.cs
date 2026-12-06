@@ -19,7 +19,7 @@ public sealed class StudentExamService(IAppDbContext db, ExamAssignmentService a
         var filter = (query.Filter ?? "all").Trim().ToLowerInvariant();
         var errors = new Dictionary<string, string[]>();
         if (!StudentExamListQuery.Filters.Contains(filter))
-            errors["filter"] = ["Filter must be all, upcoming, available, completed or missed."];
+            errors["filter"] = ["Filter must be all, upcoming, available, completed, missed or terminated."];
         if (query.Page is < 1)
             errors["page"] = ["Page must be 1 or greater."];
         if (query.PageSize is < 1 or > MaxPageSize)
@@ -63,7 +63,7 @@ public sealed class StudentExamService(IAppDbContext db, ExamAssignmentService a
     public IQueryable<Exam> Visible(Guid studentId) =>
         assignments.ExamsAssignedTo(studentId).Where(e => e.Status == ExamStatus.Published);
 
-    // The student's exams for one list filter (all, upcoming, available, completed). Also used by the student dashboard,
+    // The student's exams for one list filter (all, upcoming, available, completed, missed, terminated). Also used by the student dashboard,
     // so its counts match the lists.
     public IQueryable<Exam> Filtered(Guid studentId, string filter, DateTimeOffset now)
     {
@@ -77,6 +77,8 @@ public sealed class StudentExamService(IAppDbContext db, ExamAssignmentService a
             "completed" => exams.Where(e => mine.Any(a => a.ExamId == e.Id
                 && (a.Status != AttemptStatus.InProgress || e.StartsAt.AddMinutes(e.DurationMinutes) <= now))),
             "missed" => exams.Where(e => e.StartsAt.AddMinutes(e.DurationMinutes) <= now && !mine.Any(a => a.ExamId == e.Id)),
+            // Phase 13: attempts ended at the proctoring warning limit (also listed under "completed").
+            "terminated" => exams.Where(e => mine.Any(a => a.ExamId == e.Id && a.Status == AttemptStatus.Terminated)),
             _ => exams,
         };
     }

@@ -1,3 +1,4 @@
+using ExamProctoring.IntegrationTests.TestSupport;
 using System.Net;
 using System.Text.Json;
 using ExamProctoring.Application.Common;
@@ -35,7 +36,7 @@ public sealed partial class StudentExamTests
         Assert.Equal(1, inbox.GetProperty("unreadCount").GetInt32());
         Assert.Equal(1, (await JsonAsync(await SendAsync(HttpMethod.Get, "/api/notifications/unread-count", token))).RootElement.GetProperty("unreadCount").GetInt32());
 
-        // Not assigned: nothing. And nobody can read someone else's notification.
+        // Not enrolled: nothing. And nobody can read someone else's notification.
         var otherInbox = (await JsonAsync(await SendAsync(HttpMethod.Get, "/api/notifications", other))).RootElement;
         Assert.DoesNotContain(otherInbox.GetProperty("items").EnumerateArray(), n => n.GetProperty("examId").ValueKind != JsonValueKind.Null && n.GetProperty("examId").GetGuid() == examId);
         var notificationId = published.GetProperty("id").GetGuid();
@@ -85,16 +86,20 @@ public sealed partial class StudentExamTests
         Assert.Equal(attemptId, ended.GetProperty("attemptId").GetGuid());
 
         // The essay waits for the instructor (the code answer is empty, so it scores 0): one notification for the attempt.
+        // Phase 13 (U-25): the instructor is also alerted once that the attempt was terminated.
         var instructorInbox = (await JsonAsync(await SendAsync(HttpMethod.Get, "/api/notifications", instructor))).RootElement;
-        var toMark = Assert.Single(instructorInbox.GetProperty("items").EnumerateArray());
-        Assert.Equal(NotificationTypes.GradingNeeded, toMark.GetProperty("type").GetString());
+        var instructorItems = instructorInbox.GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(2, instructorItems.Count);
+        var toMark = Assert.Single(instructorItems, n => n.GetProperty("type").GetString() == NotificationTypes.GradingNeeded);
         Assert.Contains("1 answer", toMark.GetProperty("body").GetString());
+        var alert = Assert.Single(instructorItems, n => n.GetProperty("type").GetString() == NotificationTypes.ProctoringAlert);
+        Assert.Equal(attemptId, alert.GetProperty("attemptId").GetGuid());
 
         var dashboard = (await JsonAsync(await SendAsync(HttpMethod.Get, "/api/instructor/dashboard", instructor))).RootElement;
         Assert.Equal(1, dashboard.GetProperty("answersToGrade").GetInt32());
         Assert.Equal(1, dashboard.GetProperty("attemptsToGrade").GetInt32());
         Assert.Equal(1, dashboard.GetProperty("pendingIncidents").GetInt32());
-        Assert.Equal(1, dashboard.GetProperty("unreadNotifications").GetInt32());
+        Assert.Equal(2, dashboard.GetProperty("unreadNotifications").GetInt32());
 
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, $"/api/attempts/{attemptId}/answers/{seeded.EssayId}/marks", instructor, new { marks = 3 })).StatusCode);
         using (factory.Clock.Advance(TimeSpan.FromMinutes(61)))
@@ -193,18 +198,23 @@ public sealed partial class StudentExamTests
         Assert.Equal(expected, dashboard.GetProperty("nextExams").EnumerateArray().Select(e => e.GetProperty("id").GetGuid()).ToList());
     }
 
-    // A Draft exam that starts tomorrow, with one valid MCQ, assigned to the student.
+    // A Draft exam that starts tomorrow, with one valid MCQ, in a course where the student is enrolled (Phase 12: a
+    // published exam goes to the students enrolled in its course).
     private async Task<Guid> SeedFutureDraftAsync(Guid instructorId, Guid studentId)
     {
         var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).AddDays(1);
-        var exam = new Exam { Id = Guid.NewGuid(), InstructorId = instructorId, Title = "Notified exam", StartsAt = start, DurationMinutes = 60, AccessMode = ExamAccessMode.SpecificStudents };
+        var course = await CourseSeeding.SeedCourseAsync(factory, instructorId, studentId);
+        var exam = new Exam
+        {
+            Id = Guid.NewGuid(), InstructorId = instructorId, Title = "Notified exam", StartsAt = start, DurationMinutes = 60,
+            SubjectId = course, AccessMode = ExamAccessMode.CourseEnrollment,
+        };
         var mcq = McqQuestion(exam.Id, 1, 2, correct: [true, false]);
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         db.Exams.Add(exam);
         db.Questions.Add(mcq.Question);
         db.QuestionOptions.AddRange(mcq.Options);
-        db.ExamStudentAssignments.Add(new ExamStudentAssignment { ExamId = exam.Id, StudentId = studentId, AssignedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync(Ct);
         return exam.Id;
     }

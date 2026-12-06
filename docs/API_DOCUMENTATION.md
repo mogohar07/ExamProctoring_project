@@ -96,19 +96,22 @@ Admins still have no exam access.
 | POST | `/exams/with-questions` | Draft with questions (code questions supported). |
 | GET / PUT / DELETE | `/exams/{id}` | PUT ignores settings (use `/settings`). |
 | PUT | `/exams/{id}/settings` | *new*. `{ subjectId?, plannedTotalMarks?, instructions?, passMarkPercent?, randomizeQuestions?, randomizeOptions?, allowBackNavigation?, requireIdentityVerification?, creationMethod? }` (full replacement; missing booleans → defaults false/false/true/false). `requireIdentityVerification` (*Sprint 2*): students must pass the face check before starting; refused (`400` on `requireIdentityVerification`) while face verification is not configured on the server, and an exam that requires it cannot be published then (`409 exam_not_publishable`). Exam responses carry `requireIdentityVerification`. The subject must be one the instructor teaches. Before the exam starts. `assignSubjectStudents: true` is now **rejected** (`400` on `assignSubjectStudents`); use the access mode. |
-| GET / PUT | `/exams/{id}/assignments` | PUT `{ accessMode?, studentIds: [], groupIds: [] }`. `accessMode` (*Sprint 1–3*): `SpecificStudents`, `SpecificGroups` or `AllActiveStudents`; when missing, the current mode is kept. The lists replace the stored direct students and groups (only students in the instructor's scope, only groups assigned to the instructor); lists of the kind the mode does not use are stored but give no access. Response `{ examId, accessMode, students, groups, eligibleStudentCount, openToAllStudents, assignSubjectStudents }` (`openToAllStudents` = mode is AllActiveStudents; `assignSubjectStudents` is always false, kept for older clients). On a **published** exam a change that leaves no eligible active student is refused: `409 exam_audience_required`. Until the exam ends. |
-| POST | `/exams/{id}/publish` / `unpublish` / `cancel` | Publish (*Sprint 1–3*) also needs an access mode with at least one eligible active student: `409 exam_audience_required` with the reason in `detail`. |
+| GET / PUT | `/exams/{id}/assignments` | PUT `{ accessMode?, studentIds: [], groupIds: [] }`. `accessMode` (*Sprint 1–3*): `SpecificStudents`, `SpecificGroups` or `AllActiveStudents`; when missing, the current mode is kept. The lists replace the stored direct students and groups (only students in the instructor's scope, only groups assigned to the instructor); lists of the kind the mode does not use are stored but give no access. Response `{ examId, accessMode, students, groups, eligibleStudentCount, openToAllStudents, assignSubjectStudents }` (`openToAllStudents` = mode is AllActiveStudents; `assignSubjectStudents` is always false, kept for older clients). On a **published** exam a change that leaves no eligible active student is refused: `409 exam_audience_required`. Until the exam ends. *Phase 12:* PUT works only on exams published before Phase 12 that still use one of these three modes; otherwise (every new exam, `accessMode: "CourseEnrollment"`) `409 exam_audience_by_course`. GET also returns `accessMode: "CourseEnrollment"` and its eligible count. |
+| POST | `/exams/{id}/publish` / `unpublish` / `cancel` | Publish (*Phase 12*) needs a course (`409 exam_course_required`) with at least one active student actively enrolled (`409 exam_audience_required`), and sets `accessMode` to `CourseEnrollment`. Students enrolled in the course get the "new exam" notification. |
 | POST | `/exams/import/docx` | Existing one-step import (unchanged). |
 
 **Exam response (additive fields):** `subjectId`, `plannedTotalMarks`, `instructions`, `passMarkPercent`, `randomizeQuestions`,
-`randomizeOptions`, `allowBackNavigation`, `assignSubjectStudents`, `accessMode` (*Sprint 1–3*; null until chosen),
+`randomizeOptions`, `allowBackNavigation`, `assignSubjectStudents`, `accessMode` (*Sprint 1–3*; `CourseEnrollment` for new exams since Phase 12),
 `creationMethod`, `resultsPublishedAt`.
 
-**Exam access (behaviour change, 2026-12-02).** The instructor must choose who may take each exam:
+**Exam access (Phase 12, 2026-12-06; TL-E, U-4, U-7, Q14).** A published exam goes to every student actively enrolled in
+its course; the instructor does not pick students. Exams published before Phase 12 keep the mode the instructor chose
+(2026-12-02) until they end:
 
 | `accessMode` | Who can see and take the exam |
 |---|---|
-| `null` (new exams) | Nobody. The exam cannot be published. |
+| `CourseEnrollment` (every new exam; set by publishing) | Every active student with an active enrollment in the exam's course. A student enrolled after publication gets the exam and one notification; a removed student keeps only an exam they already started. Groups give no access. The course of a published exam cannot be changed (`409 exam_not_editable`) until it is unpublished. |
+| `null` (old data) | Nobody. |
 | `SpecificStudents` | Only the students assigned directly. |
 | `SpecificGroups` | Only current members of the assigned groups. |
 | `AllActiveStudents` | Every active student account. |
@@ -117,8 +120,9 @@ The rule applies to the student exam list, exam details, dashboard counts, start
 operation (`GET /attempts/{id}`, time, answers, progress, submit, code run). Released results stay readable. The old global
 setting `Exams:UnassignedExamsOpenToAllStudents` was **removed**: an exam with no audience is never open to everyone.
 Existing exams were given a mode by the `AddExamAccessMode` migration (see DATABASE_MIGRATIONS.md).
-**Frontend impact:** a client that publishes without calling `PUT /exams/{id}/assignments` with an `accessMode` now gets
-`409 exam_audience_required`. `status` is
+**Frontend impact (Phase 12):** the exam needs a course before publishing (`409 exam_course_required`), and the course
+needs an active enrolled student (`409 exam_audience_required`). Choosing students, groups or "all active students" is
+refused for new exams (`409 exam_audience_by_course`). `status` is
 `Draft`, `Published`, `Cancelled` or `Finished` (computed from the server clock).
 
 ## Questions (Instructor)
@@ -130,6 +134,7 @@ Existing exams were given a mode by the `AddExamAccessMode` migration (see DATAB
 | PUT | `/exams/{examId}/questions/order` | *new*. `{ questionIds: [...] }`, every question of the exam exactly once. |
 | POST | `/questions/import/preview` | *new*. Multipart `file` (.docx ≤ 10 MB). Nothing saved. See `Word_Import_Format.md`. |
 | POST | `/exams/{examId}/questions/import` | *new*. `{ questions: [QuestionRequest] }`, appended all-or-none → `201 { items }`. |
+| POST | `/exams/{examId}/questions/generate` | *Phase 13* (TL-D, Q16). AI question generation, **preview only, nothing saved**. Multipart: `file` (PDF or .docx, ≤ 10 MB) **or** `text` (pasted lecture text), `questionCount` (1–`PracticeGeneration:MaxQuestionCount`, default 10), `difficulty` (`easy`, `medium`, `hard`, `mixed`), `language` (`en`, `ar`), `optionsPerQuestion` (2–6, default 4), `allowMultipleAnswers` (default false). → `200 { examId, provider, model, requestedCount, sourceTruncated, questions: [{ type: "Mcq", text, options: [{ text, isCorrect }], multipleAnswers, explanation, difficulty }], note }`. The instructor reviews and edits each question, then adds it with `POST /exams/{examId}/questions` (marks chosen by the instructor). Only for exams the instructor manages, before the exam starts (`409 exam_not_editable`). Uses the provider set in `PracticeGeneration:Provider`; none → `503 ai_not_configured`; the provider fails or returns no valid question → `502 ai_failed` (never invented questions); too little text → `422 lecture_text_insufficient`; unsupported file → `400 import_file_unsupported`. 10/min. Waits for the provider (usually under a minute). |
 
 **Question request:** `type` is `Mcq`, `Essay` or `Code` (*new*). MCQ: 2..`MaxMcqOptions` options, **at least one** correct
 (several = multiple-answer question). Code (*new*): no options; `languages` (subset of `c`, `cpp`, `java`, `python`,
@@ -149,7 +154,7 @@ cannot take an exam. This is a server-side check on headers and the session; see
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/student/exams?filter=&page=&pageSize=` | *new*. `filter`: `all` (default), `upcoming`, `available` (open now, not submitted), `completed` (the student took it: submitted, or started and the exam has ended), `missed` (*Sprint 1–3*: ended and never started). **Change 2026-12-02:** `completed` no longer includes ended exams the student never started; those are `missed`. Published exams in the student's audience (access mode) only. `resultAvailable` is true once the instructor has released the exam's results and the attempt is graded (*Phase 9*: MCQ-only exams too; before, they were instant). Item: `{ id, title, description, subjectName, startsAt, durationMinutes, endsAt, phase, status, questionCount, totalMarks, allowBackNavigation, attempt: { id, status, startedAt, submittedAt }?, canStart, resultAvailable }`. |
+| GET | `/student/exams?filter=&page=&pageSize=` | *new*. `filter`: `all` (default), `upcoming`, `available` (open now, not submitted), `completed` (the student took it: submitted, or started and the exam has ended), `missed` (*Sprint 1–3*: ended and never started), `terminated` (*Phase 13*: the attempt was ended at the proctoring warning limit; these exams are also in `completed`). **Change 2026-12-02:** `completed` no longer includes ended exams the student never started; those are `missed`. Published exams in the student's audience (access mode) only. `resultAvailable` is true once the instructor has released the exam's results and the attempt is graded (*Phase 9*: MCQ-only exams too; before, they were instant). Item: `{ id, title, description, subjectName, startsAt, durationMinutes, endsAt, phase, status, questionCount, totalMarks, allowBackNavigation, attempt: { id, status, startedAt, submittedAt }?, canStart, resultAvailable }`. |
 | GET | `/student/exams/{id}` | *new*. Same item plus `instructions` and `proctoringConsentGiven`. Never contains questions. Items also carry `requiresIdentityVerification` (*Sprint 2*); details add `identityVerifiedUntil` (end of the student's latest passed check while valid, else null). |
 | GET | `/me/face` | *Sprint 2*, Student, any client. `{ registered, registeredAt, serviceEnabled }`. |
 | POST | `/me/face` | *Sprint 2*, Student, any client. `multipart/form-data`: `photo` (JPG/PNG ≤ 2 MB). Registers the student's reference face **once**, after the AI service accepts it. `201 { registered: true, registeredAt, serviceEnabled }`. `409 face_already_registered` (changing it is an admin action), `422 face_not_accepted` (`errors.photo` = problem codes), `503 ai_not_configured`, `503 ai_service_unavailable`, `413`. 10/min per IP. Nothing is stored unless the service accepted the photo. |
@@ -162,7 +167,7 @@ cannot take an exam. This is a server-side check on headers and the session; see
 | PUT | `/attempts/{id}/progress` | *new*, **web**. `{ position }` (1-based) → the time response. |
 | POST | `/attempts/{id}/submit` | *new*, **web**. → time response with `status: Submitted` and `resultAvailable`: *Phase 9*: `false`, MCQ-only exams included (MCQ answers are graded at once but stay hidden until the instructor releases the results); `true` only if the results were already released. Idempotent. |
 | POST | `/attempts/{id}/answers/{questionId}/run` | *new*, **web**. `{ code, language }` → `{ questionId, language, passed, total, tests: [{ position, input, expectedOutput, actualOutput, passed, outcome, error, timeSeconds }] }` on the **visible** tests only. 20/min. `503 code_execution_unavailable` when no service is configured. |
-| POST | `/attempts/{id}/events` | *new*, **web**. `{ type, occurredAt?, details? }` → `{ attemptId, warningCount, warningLimit, terminated, status, serverNow, remainingSeconds }`. `type`: `TabOrWindowSwitch`, `FullscreenExit`, `CopyPasteAttempt`, `ContextMenuAttempt`, `ScreenshotKeyPressed`, `NoFaceDetected`, `MultipleFacesDetected`, `LookingAway`, `VoiceDetected`, `CameraOrMicLost`. |
+| POST | `/attempts/{id}/events` | *new*, **web**. `{ type, occurredAt?, details?, confidence?, evidenceReference? }` → `{ attemptId, warningCount, warningLimit, terminated, status, serverNow, remainingSeconds }`. `type`: `TabOrWindowSwitch`, `FullscreenExit`, `CopyPasteAttempt`, `ContextMenuAttempt`, `ScreenshotKeyPressed`, `NoFaceDetected`, `MultipleFacesDetected`, `LookingAway`, `VoiceDetected`, `CameraOrMicLost`, and (*Phase 13*) `PhoneDetected`, `SpoofSuspected` (weight 5 each). *Phase 13:* `confidence` (0–1, rounded to 3 decimals) and `evidenceReference` (≤ 300 characters, an opaque id of the evidence kept by the AI service or the client; the API never stores images, video or audio) are optional and are what the AI detection service reported: the API never invents a detection. Neither is returned to the student. |
 | POST | `/attempts/{id}/heartbeat` | *new*, **web**. → same state response. Send every `heartbeatIntervalSeconds`. |
 | GET | `/me/results` | *new*, any client. Released results only: `{ items: [{ attemptId, examId, examTitle, subjectName, submittedAt, score, maxScore, percent, passed?, releasedAt, releaseMode }] }`. *Phase 9*: a result appears only after the instructor's release, for every exam (TL-F, U-11); results not released before this change stay hidden and none is released automatically. `releaseMode` is always `released` (the value `instant` is no longer used; the field is kept for older clients); `releasedAt` is the release time. |
 | GET | `/attempts/{id}/result` | *new*, any client. `{ summary, questions: [{ position, questionId, type, text, marks, awardedMarks, feedback, selectedOptionIds, text, code, language }] }`. `404 result_not_available` until the instructor releases the results. Never correct options, model answers or tests, in either mode. |
@@ -215,7 +220,7 @@ question has no tests, `Failed` when the service failed. Unanswered questions sc
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/incidents?examId=&attemptId=&decision=&page=&pageSize=` | *new*. Events of the instructor's exams: `{ id, attemptId, examId, studentId, studentName, type, source (Browser/Server), occurredAt, receivedAt, weight, countedAsWarning, details, decision (Pending/Dismissed/Confirmed), decidedAt, decisionNote }`. |
+| GET | `/incidents?examId=&attemptId=&decision=&page=&pageSize=` | *new*. Events of the instructor's exams: `{ id, attemptId, examId, studentId, studentName, type, source (Browser/Server), occurredAt, receivedAt, weight, countedAsWarning, details, decision (Pending/Dismissed/Confirmed), decidedAt, decisionNote, confidence, evidenceReference }` (the last two *Phase 13*, null when the client sent none). |
 | GET | `/incidents/{id}` | *new*. |
 | PUT | `/incidents/{id}/decision` | *new*. `{ decision: Dismissed|Confirmed, note? }`. A dismissed event no longer counts in the integrity score (the warning count does not go back). Audited. |
 | GET | `/exams/{id}/integrity` | *new*. Per attempt: `{ examId, examTitle, warningLimit, attempts: [{ attemptId, studentId, studentName, status, warningCount, events, pendingReview, integrityScore, riskLevel }] }`. Advisory only: never changes grades, never shown to students. |
@@ -230,7 +235,8 @@ question has no tests, `Failed` when the service failed. Unanswered questions sc
 | POST | `/notifications/read-all` | *new*. → `{ unreadCount: 0 }`. |
 
 Types: `exam_published`, `exam_cancelled`, `results_released`, `attempt_terminated` (students); `grading_needed`
-(instructor, once per attempt with answers to mark). There is no push channel; clients poll `unread-count`.
+(instructor, once per attempt with answers to mark); `proctoring_alert` (*Phase 13*, every instructor who manages the
+exam, once per attempt ended at the proctoring warning limit; `examId` and `attemptId` link to the incidents). There is no push channel; clients poll `unread-count`.
 
 ## Dashboards
 
@@ -238,7 +244,7 @@ Types: `exam_published`, `exam_cancelled`, `results_released`, `attempt_terminat
 |---|---|---|---|
 | GET | `/admin/dashboard` | Admin | *new*. `{ users: [{ role, total, active, deactivated, pendingActivation }], exams: { draft, published, finished, cancelled, total }, examsOpenNow, attemptsInProgress, subjects, groups, pendingIncidents, serverNow }`. |
 | GET | `/instructor/dashboard` | Instructor | *new*. The exams the instructor manages (own exams with no course, and every exam of their courses, *Phase 10*): `{ exams, examsOpenNow, nextExams: [{ id, title, subjectName, startsAt, endsAt, durationMinutes, status, phase }], attemptsInProgress, attemptsToGrade, answersToGrade, examsAwaitingRelease, examsReadyToRelease, pendingIncidents, unreadNotifications, serverNow }`. *Phase 9*: every ended exam whose results are not released counts as awaiting release, MCQ-only exams included. |
-| GET | `/student/dashboard` | Student | *new*. `{ upcomingExams, availableExams, completedExams, nextExams: [student exam item], resultsReleased, averagePercent, resultsPassed, unreadNotifications, serverNow, missedExams }` (`missedExams` *Sprint 1–3*). Counts equal the `/student/exams` list totals; `resultsReleased` counts every released result. |
+| GET | `/student/dashboard` | Student | *new*. `{ upcomingExams, availableExams, completedExams, nextExams: [student exam item], resultsReleased, averagePercent, resultsPassed, unreadNotifications, serverNow, missedExams, terminatedExams }` (`missedExams` *Sprint 1–3*, `terminatedExams` *Phase 13*). Counts equal the `/student/exams` list totals; `resultsReleased` counts every released result. |
 
 ## Error codes added
 
@@ -248,6 +254,7 @@ Types: `exam_published`, `exam_cancelled`, `results_released`, `attempt_terminat
 `attempt_not_submitted` (409), `results_not_ready` (409), `result_not_available` (404), `proctoring_consent_required` (409),
 `incident_not_found` (404), `notification_not_found` (404), `code_execution_unavailable` (503), `ai_not_configured` (503),
 `ai_failed` (502), `exam_audience_required` (409, *Sprint 1–3*), `student_import_has_errors` (422, *Sprint 1–3*).
+*Phase 12*: `exam_course_required` (409), `exam_audience_by_course` (409).
 *Sprint 2*: `ai_service_unavailable` (503: the AI service failed, timed out or answered outside the contract; never a pass),
 `face_not_accepted` (422), `face_already_registered` (409), `face_not_registered` (409), `face_not_found` (404),
 `identity_verification_required` (409), `identity_verification_not_required` (409), `identity_verification_limit` (429).

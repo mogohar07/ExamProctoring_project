@@ -241,6 +241,16 @@ public sealed class ExamService(
         }
 
         var exam = await db.Exams.SingleAsync(e => e.Id == id, cancellationToken);
+
+        // The course of a published exam decides who has it (Phase 12), so it is fixed until the exam is unpublished.
+        var requestedSubjectId = string.IsNullOrWhiteSpace(request.SubjectId) ? (Guid?)null : Guid.Parse(request.SubjectId);
+        if (exam.Status == ExamStatus.Published && exam.AccessMode == ExamAccessMode.CourseEnrollment && requestedSubjectId != exam.SubjectId)
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return Result<ExamResponse>.Failure(new AppError(ErrorCodes.ExamNotEditable,
+                "The course of a published exam cannot be changed, because its students come from that course. Unpublish the exam first."));
+        }
+
         ApplySettings(exam, request);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -264,7 +274,7 @@ public sealed class ExamService(
         if (request.AssignSubjectStudents == true)
             return new AppError(ErrorCodes.ValidationFailed, "One or more fields are invalid.",
                 new Dictionary<string, string[]> { ["assignSubjectStudents"] = [
-                    "Assigning all students of a subject is no longer supported. Choose an access mode with PUT /api/exams/{id}/assignments."] });
+                    "Assigning all students of a subject this way is no longer supported. A published exam goes to every student enrolled in its course."] });
 
         if (request.RequireIdentityVerification == true && !faces.IsEnabled)
             return new AppError(ErrorCodes.ValidationFailed, "One or more fields are invalid.",
@@ -362,23 +372,21 @@ public sealed class ExamService(
                 "The exam requires identity verification, but face verification is not configured on this server."));
         }
 
-        // The instructor must have chosen who may take the exam, and that audience must not be empty.
-        if (published.AccessMode is null)
+        // Phase 12 (TL-E, U-4): a published exam goes to every student actively enrolled in its course, so it needs a
+        // course with at least one such student. Publishing replaces any audience chosen before Phase 12.
+        if (published.SubjectId is null)
         {
             await transaction.RollbackAsync(CancellationToken.None);
-            return Result<ExamResponse>.Failure(new AppError(ErrorCodes.ExamAudienceRequired,
-                "Choose who may take this exam (specific students, specific groups or all active students) before publishing."));
+            return Result<ExamResponse>.Failure(new AppError(ErrorCodes.ExamCourseRequired,
+                "Choose the exam's course before publishing. The exam is given to every student enrolled in that course."));
         }
 
+        published.AccessMode = ExamAccessMode.CourseEnrollment;
         if (await assignments.EligibleCountAsync(published, cancellationToken) == 0)
         {
             await transaction.RollbackAsync(CancellationToken.None);
-            return Result<ExamResponse>.Failure(new AppError(ErrorCodes.ExamAudienceRequired, published.AccessMode switch
-            {
-                ExamAccessMode.SpecificStudents => "Assign at least one active student before publishing.",
-                ExamAccessMode.SpecificGroups => "Assign at least one group with an active student before publishing.",
-                _ => "There is no active student account to take this exam.",
-            }));
+            return Result<ExamResponse>.Failure(new AppError(ErrorCodes.ExamAudienceRequired,
+                "No active student is enrolled in this exam's course yet. Enroll students in the course before publishing."));
         }
 
         published.Status = ExamStatus.Published;
@@ -480,6 +488,8 @@ public sealed class ExamService(
         DurationMinutes = request.DurationMinutes!.Value,
         Status = ExamStatus.Draft,
         WarningLimit = settings.WarningLimit,
+        // Phase 12 (TL-E): the audience is every student actively enrolled in the exam's course.
+        AccessMode = ExamAccessMode.CourseEnrollment,
     };
 
     // Trimmed; blank counts as none.

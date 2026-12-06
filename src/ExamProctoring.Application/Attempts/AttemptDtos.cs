@@ -5,8 +5,9 @@ namespace ExamProctoring.Application.Attempts;
 public sealed record StudentExamListQuery(string? Filter, int? Page, int? PageSize)
 {
     // upcoming: not started yet; available: open now and not submitted; completed: the student took it (submitted, or
-    // started and the exam has ended); missed: the exam ended and the student never started it; all.
-    public static readonly string[] Filters = ["all", "upcoming", "available", "completed", "missed"];
+    // started and the exam has ended); missed: the exam ended and the student never started it; terminated (Phase 13): the
+    // attempt was ended at the proctoring warning limit (also counted as completed); all.
+    public static readonly string[] Filters = ["all", "upcoming", "available", "completed", "missed", "terminated"];
 }
 
 public sealed record StudentAttemptSummary(Guid Id, string Status, DateTimeOffset StartedAt, DateTimeOffset? SubmittedAt);

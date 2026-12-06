@@ -1,6 +1,7 @@
 using ExamProctoring.Application.Abstractions;
 using ExamProctoring.Application.Academics;
 using ExamProctoring.Application.Common;
+using ExamProctoring.Domain.Academics;
 using ExamProctoring.Domain.Exams;
 using ExamProctoring.Domain.Users;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +15,7 @@ public sealed record ExamAssignmentsRequest(IReadOnlyList<string?>? StudentIds, 
     public const int MaxGroups = 200;
 
     // SpecificStudents, SpecificGroups or AllActiveStudents. Optional: when missing, the exam keeps its current mode.
+    // Phase 12: accepted only for an exam published before Phase 12 that still uses one of these modes.
     public string? AccessMode { get; init; }
 }
 
@@ -27,16 +29,17 @@ public sealed record ExamAssignmentsResponse(
     IReadOnlyList<AssignedGroupResponse> Groups,
     // Distinct active students who may take the exam under the access mode.
     int EligibleStudentCount,
-    // True when the access mode is AllActiveStudents.
+    // True when the access mode is AllActiveStudents (pre-Phase 12 exams only).
     bool OpenToAllStudents)
 {
-    // The access mode (null until the instructor chooses one).
+    // The access mode: CourseEnrollment, or a pre-Phase 12 mode on an exam published before Phase 12.
     public string? AccessMode { get; init; }
 }
 
-// Who may take an exam is decided by its access mode, chosen by the instructor (ExamAccessMode): the directly assigned
-// students, the members of the assigned groups, or every active student. Nobody else, and nobody while no mode is
-// chosen. An instructor may only target students and groups in their own scope.
+// Who may take an exam is decided by its access mode (ExamAccessMode). From Phase 12 (TL-E, U-4, U-7) it is
+// CourseEnrollment: every active student with an active enrollment in the exam's course, and nobody picks students.
+// Exams published before Phase 12 keep the mode the instructor chose (directly assigned students, members of assigned
+// groups, or every active student) until they end, and only those exams accept PUT /api/exams/{id}/assignments.
 public sealed class ExamAssignmentService(
     IAppDbContext db, AcademicService academics, IClock clock, ICurrentUser currentUser,
     ILogger<ExamAssignmentService> logger)
@@ -96,11 +99,19 @@ public sealed class ExamAssignmentService(
                 : ExamNotFound());
         }
 
+        var exam = await db.Exams.SingleAsync(e => e.Id == id, ct);
+        if (exam.Status != ExamStatus.Published || !ExamAccessModes.IsLegacy(exam.AccessMode)
+            || (requestedMode is { } chosen && !ExamAccessModes.IsLegacy(chosen)))
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return Result<ExamAssignmentsResponse>.Failure(new AppError(ErrorCodes.ExamAudienceByCourse,
+                "Exams are given to every student enrolled in their course, so students and groups are not picked. Set the exam's course and enroll the students in it."));
+        }
+
         await db.ExamStudentAssignments.Where(a => a.ExamId == id).ExecuteDeleteAsync(ct);
         await db.ExamGroupAssignments.Where(a => a.ExamId == id).ExecuteDeleteAsync(ct);
         db.ExamStudentAssignments.AddRange(studentIds.Select(s => new ExamStudentAssignment { ExamId = id, StudentId = s, AssignedAt = now }));
         db.ExamGroupAssignments.AddRange(groupIds.Select(g => new ExamGroupAssignment { ExamId = id, GroupId = g, AssignedAt = now }));
-        var exam = await db.Exams.SingleAsync(e => e.Id == id, ct);
         if (requestedMode is { } mode)
             exam.AccessMode = mode;
         exam.AssignSubjectStudents = false;
@@ -123,11 +134,17 @@ public sealed class ExamAssignmentService(
 
     // The exams a student may take, by each exam's access mode. Used by the student exam list, the exam details and every
     // attempt operation (start, resume, answer, submit, results), so a student outside the audience sees none of them.
+    // CourseEnrollment (Q14): an active enrollment in the exam's course gives the exam, including to a student enrolled
+    // after it was published; a student whose enrollment ends keeps only an exam they already started an attempt on, so
+    // they can finish it and later see their result.
     public IQueryable<Exam> ExamsAssignedTo(Guid studentId)
     {
         var activeStudent = ActiveStudents().Where(id => id == studentId);
         return db.Exams.Where(e =>
-            (e.AccessMode == ExamAccessMode.SpecificStudents
+            (e.AccessMode == ExamAccessMode.CourseEnrollment
+                && ((activeStudent.Any() && db.SubjectStudents.Any(m => m.SubjectId == e.SubjectId && m.StudentId == studentId && m.Status == EnrollmentStatus.Active))
+                    || db.ExamAttempts.Any(a => a.ExamId == e.Id && a.StudentId == studentId)))
+            || (e.AccessMode == ExamAccessMode.SpecificStudents
                 && db.ExamStudentAssignments.Any(a => a.ExamId == e.Id && a.StudentId == studentId))
             || (e.AccessMode == ExamAccessMode.SpecificGroups
                 && db.ExamGroupAssignments.Any(a => a.ExamId == e.Id && db.GroupStudents.Any(g => g.GroupId == a.GroupId && g.StudentId == studentId)))
@@ -150,7 +167,8 @@ public sealed class ExamAssignmentService(
             .Select(u => u.Id);
     }
 
-    // Active students in the exam's audience under its access mode (none while no mode is chosen).
+    // Active students in the exam's audience under its access mode (none while no mode is chosen, or for a
+    // CourseEnrollment exam with no course).
     private IQueryable<Guid> EligibleStudents(Exam exam)
     {
         var active = ActiveStudents();
@@ -160,6 +178,8 @@ public sealed class ExamAssignmentService(
             ExamAccessMode.SpecificGroups => active.Where(id => db.GroupStudents.Any(g => g.StudentId == id
                 && db.ExamGroupAssignments.Any(a => a.ExamId == exam.Id && a.GroupId == g.GroupId))),
             ExamAccessMode.AllActiveStudents => active,
+            ExamAccessMode.CourseEnrollment when exam.SubjectId is { } subjectId => active.Where(id =>
+                db.SubjectStudents.Any(m => m.SubjectId == subjectId && m.StudentId == id && m.Status == EnrollmentStatus.Active)),
             _ => active.Where(_ => false),
         };
     }

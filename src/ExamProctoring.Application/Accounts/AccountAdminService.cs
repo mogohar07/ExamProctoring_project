@@ -36,6 +36,7 @@ public sealed class AccountAdminService(
     AccountActivationService activations,
     EmailConfirmationService emailConfirmations,
     StudentAccountProvisioner provisioner,
+    Notifications.CourseExamNotifier courseExams,
     AcademicService academics,
     IClock clock,
     ICurrentUser currentUser,
@@ -380,6 +381,9 @@ public sealed class AccountAdminService(
 
         logger.LogInformation("Admin {AdminId} created student account {StudentId} with {Count} identity document(s).",
             currentUser.UserId, student.Id, documents.Count);
+        // Phase 12 (Q14): a student enrolled at creation gets the course's published exams and their notification.
+        if (subjectId is { } enrolledIn)
+            await courseExams.StudentsEnrolledAsync(enrolledIn, [student.Id]);
 
         return Result<CreateStudentResponse>.Success(new CreateStudentResponse(
             student.Id, student.FullName, student.Email!, RoleNames.Student, student.AcademicId!, student.AccountStatus.ToString(),

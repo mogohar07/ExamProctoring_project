@@ -81,8 +81,15 @@ public sealed class ProctoringService(
                 $"Type must be one of: {string.Join(", ", Enum.GetNames<ProctoringEventType>().Where(n => n != nameof(ProctoringEventType.HeartbeatMissed)))}."));
         if (request.Details is { Length: > ProctoringEvent.DetailsMaxLength })
             return Result<ProctoringStateResponse>.Failure(Field("details", $"Details must be at most {ProctoringEvent.DetailsMaxLength} characters."));
+        if (request.Confidence is < 0m or > 1m)
+            return Result<ProctoringStateResponse>.Failure(Field("confidence", "Confidence must be between 0 and 1."));
+        var evidence = string.IsNullOrWhiteSpace(request.EvidenceReference) ? null : request.EvidenceReference.Trim();
+        if (evidence is { Length: > ProctoringEvent.EvidenceReferenceMaxLength } || (evidence is not null && evidence.Any(char.IsControl)))
+            return Result<ProctoringStateResponse>.Failure(Field("evidenceReference",
+                $"Evidence reference must be at most {ProctoringEvent.EvidenceReferenceMaxLength} characters, without control characters."));
 
-        return await RecordAsync(attempt, type, ProctoringEventSource.Browser, request.OccurredAt, request.Details, ct);
+        return await RecordAsync(attempt, type, ProctoringEventSource.Browser, request.OccurredAt, request.Details, ct,
+            request.Confidence is { } c ? Math.Round(c, 3, MidpointRounding.AwayFromZero) : null, evidence);
     }
 
     // POST /api/attempts/{id}/heartbeat: the exam page checks in. A long silence before it is recorded as HeartbeatMissed.
@@ -124,7 +131,8 @@ public sealed class ProctoringService(
     }
 
     private async Task<Result<ProctoringStateResponse>> RecordAsync(
-        ExamAttempt attempt, ProctoringEventType type, ProctoringEventSource source, DateTimeOffset? occurredAt, string? details, CancellationToken ct)
+        ExamAttempt attempt, ProctoringEventType type, ProctoringEventSource source, DateTimeOffset? occurredAt, string? details, CancellationToken ct,
+        decimal? confidence = null, string? evidenceReference = null)
     {
         var now = clock.UtcNow;
         var cutoff = now - Grace;
@@ -154,6 +162,8 @@ public sealed class ProctoringService(
                 Weight = Options.WeightOf(type),
                 CountedAsWarning = countsAsWarning,
                 Details = string.IsNullOrWhiteSpace(details) ? null : details.Trim(),
+                Confidence = confidence,
+                EvidenceReference = evidenceReference,
             });
             await db.SaveChangesAsync(ct);
         }
@@ -175,6 +185,7 @@ public sealed class ProctoringService(
             logger.LogInformation("Attempt {AttemptId} terminated at the warning limit ({WarningLimit}).", attempt.Id, warningLimit);
             await grading.AutoGradeAsync(attempt.Id, ct);
             await notifications.AttemptTerminatedAsync(attempt.Id);
+            await notifications.ProctoringAlertAsync(attempt.Id);
         }
 
         return await StateAsync(attempt.Id, terminated, ct);
@@ -310,7 +321,11 @@ public sealed class ProctoringService(
     private static IncidentResponse ToResponse(IncidentRow r) =>
         new(r.Event.Id, r.Event.AttemptId, r.Attempt.ExamId, r.Attempt.StudentId, r.StudentName, r.Event.EventType.ToString(), r.Event.Source.ToString(),
             r.Event.ClientOccurredAt, r.Event.ReceivedAt, r.Event.Weight, r.Event.CountedAsWarning, r.Event.Details, r.Event.Decision.ToString(),
-            r.Event.DecidedAt, r.Event.DecisionNote);
+            r.Event.DecidedAt, r.Event.DecisionNote)
+        {
+            Confidence = r.Event.Confidence,
+            EvidenceReference = r.Event.EvidenceReference,
+        };
 
     private async Task<ExamAttempt?> OwnAttemptAsync(string attemptId, CancellationToken ct) =>
         Guid.TryParse(attemptId, out var id)

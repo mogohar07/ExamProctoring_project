@@ -39,6 +39,8 @@ public sealed class ProctoringOptions
         [ProctoringEventType.VoiceDetected] = 3,
         [ProctoringEventType.CameraOrMicLost] = 4,
         [ProctoringEventType.HeartbeatMissed] = 2,
+        [ProctoringEventType.PhoneDetected] = 5,
+        [ProctoringEventType.SpoofSuspected] = 5,
     };
 
     // A lost heartbeat is often the network, so by default it affects the integrity score but is not a warning.

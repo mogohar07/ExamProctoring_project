@@ -39,4 +39,8 @@ public static class NotificationTypes
 
     // Instructor: a submitted attempt has answers to mark.
     public const string GradingNeeded = "grading_needed";
+
+    // Instructor (Phase 13): a student's attempt on their exam was ended at the proctoring warning limit; the incidents
+    // wait for review.
+    public const string ProctoringAlert = "proctoring_alert";
 }

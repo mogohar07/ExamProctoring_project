@@ -3,7 +3,14 @@
 Purpose: a **temporary staging/testing** API so the React and Flutter teams can integrate against a public URL. It is not
 the production launch. Use **test data only**: never real student identity documents, never a copy of a real database.
 
-Status: prepared, **not deployed**. Nothing below has been run against MonsterASP.
+Status: prepared, **not deployed**. Nothing below has been run against MonsterASP. Updated 2026-12-06 for Phases 8 to 13
+(email outbox, instructor activation, per-course student import, course-based distribution, AI question generation).
+
+**Read first (blocking on the Free plan):** instructors are created without a password and activate their account only
+through the emailed link (TL-A). The Free plan cannot send email, so **an instructor created on a Free-plan staging site
+can never sign in**. Use a plan (or an external SMTP provider the plan can reach) that sends email, with `Email__Mode=Smtp`,
+before creating instructors. Imported students are not blocked: with `StudentAccounts:InitialPassword=NationalId` they sign
+in with `{AcademicId}@{UniversityDomain}` and their National ID even when the account email is not delivered.
 
 ## 1. What MonsterASP.NET gives (Free plan, as stated on monsterasp.net on 2026-12-02)
 
@@ -53,7 +60,12 @@ Names use `__` for nested settings. Values marked *secret* must be new values ma
 | `CodeExecution__Provider`, `CodeExecution__Judge0__BaseUrl`, `CodeExecution__Judge0__AuthToken` | Optional. `Judge0` and a reachable Judge0 instance. Student code never runs on the API server. Leave `Disabled` otherwise. |
 | `Ai__Provider`, `Ai__Anthropic__ApiKey` | Optional, costs money per call: only with your approval. |
 | `FaceVerification__Provider` | `Disabled` (default). `AiService` only once the AI team's service is reachable over **https** and passed the checks in `AI_SERVICE_CONTRACT.md` §6; then also `AiService__BaseUrl` (https) and `AiService__ApiKey` (*secret*). While Disabled, faces cannot be registered and exams cannot require the identity check. Test photos only, of people who agreed. |
-| `PracticeGeneration__Provider` | `Disabled` (default): students can upload lectures but not generate practice exams. `AiService` once the AI team's question endpoint (`AI_SERVICE_CONTRACT.md` §5) is reachable over **https** (uses `AiService__BaseUrl`/`AiService__ApiKey`). `Anthropic` uses `Ai__Anthropic__ApiKey` and **costs money per generation**: only with your approval. Never switched automatically. |
+| `PracticeGeneration__Provider` | Also used by the instructor's "generate questions" (Phase 13). `Disabled` (default): students can upload lectures but not generate practice exams, and instructors get `503 ai_not_configured`. `AiService` once the AI team's question endpoint (`AI_SERVICE_CONTRACT.md` §5) is reachable over **https** (uses `AiService__BaseUrl`/`AiService__ApiKey`). `Anthropic` uses `Ai__Anthropic__ApiKey` and **costs money per generation**: only with your approval. Never switched automatically. |
+| `StudentAccounts__UniversityDomain` | The university email domain used for imported students' accounts, e.g. `sha.edu.eg` (TL-B, U-6). Required for the student import and Admin student creation (otherwise `503 student_accounts_not_configured`). |
+| `StudentAccounts__NationalIdHashKey` | *secret*. Base64 of at least 32 random bytes, made only for this site. Used to recognise National IDs without storing them. **Never change it after students are imported** (existing hashes would stop matching). |
+| `StudentAccounts__InstitutionCode` | Optional; defaults to the domain. |
+| `PasswordReset__FrontendBaseUrl` | The React staging site (https), used in reset, activation and email-confirmation links. Required (https) when email is enabled. |
+| `Email__Mode`, `Email__FromAddress`, `Email__Smtp__Host`, `Email__Smtp__Port`, `Email__Smtp__UserName`, `Email__Smtp__Password` | `Smtp` plus the provider's values (*secret* password) on a plan that can send email. `Disabled` on the Free plan (see the note at the top). |
 | `ForwardedHeaders__Enabled` | Leave `false` on IIS in-process hosting. Only if a proxy in front of IIS hides the client IP: `true` plus `ForwardedHeaders__KnownProxies__0=<proxy IP>`. |
 
 Email stays `Disabled` on the Free plan (`appsettings.Staging.json`). Password reset by email (the user's own request and
@@ -80,8 +92,12 @@ The API never applies migrations itself.
 2. Run `staging-migrations.sql` against the **staging database** with SQL Server Management Studio (if remote access is
    allowed) or the panel's SQL tool. The script checks `__EFMigrationsHistory` and only runs missing steps, so running it
    again is safe.
-3. Check: `SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId` lists all 11 migrations, the last being
-   `20261202133815_AddPracticeAssessments`.
+3. Check: `SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId` lists all 16 migrations, the last being
+   `20261206150709_AddProctoringEvidence`.
+
+If the staging database already exists with data from an earlier deployment, run each phase's read-only impact report
+in `docs/migrations/` first (Phases 8 to 13) and read `DATABASE_MIGRATIONS.md`: Phase 12 switches every Draft exam to the
+course rule, and Phases 8 and 10 have data steps. A new, empty staging database needs none of that.
 
 ## 5. Publish
 
@@ -99,8 +115,10 @@ Record the real result of each step (pass/fail and what was seen):
 1. `GET https://examora-api.runasp.net/health` → `200 Healthy` (the API runs and reaches the database).
 2. Admin login (`POST /api/auth/login`) and `POST /api/auth/refresh`.
 3. CORS: a browser call from the React staging origin works; a call from another origin is refused.
-4. Create an instructor; import 2 test students from the Excel template; add a test ID photo to one of them.
-5. Instructor: create an exam (or import a Word file), choose an access mode, publish.
+4. Admin: create a course; create an instructor with that course and open the activation email (needs email, see the
+   top); download the template and import 2 test students into the course (preview first).
+5. Instructor (after activation): create an exam in the course (manually, from a Word file, or with "generate questions"
+   if a provider is configured), publish it: both enrolled test students see it and get a notification.
 6. Student (on the React staging site): start, answer, submit; for an MCQ-only exam the score shows at once.
 7. Student on the Flutter app (mobile login): dashboard, results, performance.
 8. Restart the site, then open the test ID photo again (proves the `data` folder and keys persist).

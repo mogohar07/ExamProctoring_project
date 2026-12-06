@@ -25,6 +25,8 @@ public static class ErrorCodes
 
     // The exam has no access mode, or its mode has no eligible student (publish, or a change to a published exam).
     public const string ExamAudienceRequired = "exam_audience_required";
+    public const string ExamCourseRequired = "exam_course_required";
+    public const string ExamAudienceByCourse = "exam_audience_by_course";
 
     // A student import file with at least one invalid row (nothing is imported); errors are keyed by row ("row 5").
     public const string StudentImportHasErrors = "student_import_has_errors";

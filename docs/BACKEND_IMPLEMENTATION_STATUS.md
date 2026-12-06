@@ -203,7 +203,44 @@ Before using it on a development machine: set the secret key and the domain, for
 `dotnet user-secrets set "StudentAccounts:UniversityDomain" "<university domain>"` in `src/ExamProctoring.Api`.
 
 Open with the Team Leader: P9 (digits in the email) and P10 (change the password before the first exam), Q21. TL-B is
-built as written: the National ID appears in the account email. Not changed (Phase 12): access modes and distribution.
+built as written: the National ID appears in the account email.
+
+## Baseline plan Phase 12 (2026-12-06)
+
+Approved on 2026-12-06 (Q14 recommendation accepted; "keep published exams, switch drafts" chosen for existing exams).
+Not deployed; the migration is not applied to any real database.
+
+| Item | Feature | State |
+|---|---|---|
+| TL-E, U-4 | Course-based distribution | Done. New access mode `CourseEnrollment`: every active student with an `Active` enrollment in the exam's course. New exams get it; publishing always sets it and needs a course (`409 exam_course_required`) with at least one active enrolled student (`409 exam_audience_required`). Nobody picks students: `PUT /api/exams/{id}/assignments` answers `409 exam_audience_by_course` except on exams published before Phase 12. `GET /api/exams/{id}/assignments` shows `accessMode` and the eligible count. |
+| U-7 | Groups | Groups give no access to course exams. Group data, endpoints and the optional group at import are unchanged. |
+| Q14 | Enrollment changes | Done. A student enrolled after publication (Admin enrollment, per-course import, Admin student creation with a course) gets the exam and one "new exam" notification (`CourseExamNotifier`; not repeated after removal and re-enrollment). A student removed from the course loses exams they have not started and keeps an exam they already started an attempt on (to finish it and see the result). A deactivated account has no access. |
+| — | Course of a published exam | Fixed while the exam is published (`409 exam_not_editable` on `PUT /api/exams/{id}/settings` with another course); unpublishing makes it editable again. |
+| — | Existing exams | Exams published before Phase 12 keep their `SpecificStudents`, `SpecificGroups` or `AllActiveStudents` audience until they end, and can still be changed as before. Unpublished and published again, they switch to `CourseEnrollment`. |
+| TL-E | Student dashboard | Unchanged: the upcoming, available, completed and missed filters already existed; they now follow the course rule. |
+| M | Migration `20261206141940_AddCourseExamDistribution` | Data only: Draft exams get `CourseEnrollment`. No schema change. Idempotent script and read-only impact report in `docs/migrations/`. Verified on the disposable test database only. `Down` loses the audience of exams published after Phase 12. See `DATABASE_MIGRATIONS.md`. |
+
+Practice exams (Phase 7) are not affected.
+
+## Phase 13: remaining master-prompt items (2026-12-06)
+
+Requested on 2026-12-06 ("finish all of the Team Leader's changes so I can upload to MonsterASP"), checked against the
+Team Leader's master prompt. Not deployed; the migration is not applied to any real database.
+
+| Item | Feature | State |
+|---|---|---|
+| TL-D, Q16, U-24 | Instructor AI question generation | Done. `POST /api/exams/{id}/questions/generate` (multipart: a PDF/.docx lecture or pasted text; count, difficulty, language, options, multiple answers). Returns MCQs as a **preview that is never stored**; the instructor reviews and adds each one with `POST /api/exams/{id}/questions`. Same provider setting as practice exams (`PracticeGeneration:Provider`): `Disabled` → `503 ai_not_configured`; provider failure or no valid question → `502 ai_failed`; invalid generated questions are dropped, never repaired. Only exams the instructor manages, before they start. Rate limited (10/min). Source text and questions are never logged. Essay and code questions are not generated (the provider contract covers MCQs only). |
+| Master prompt §10 | Student state "Terminated" | Done. `GET /api/student/exams?filter=terminated` (attempts ended at the proctoring warning limit; also in `completed`) and `terminatedExams` on the student dashboard. |
+| TL-G, U-25 | Violation alert to instructors | Done. Notification `proctoring_alert` to every instructor who manages the exam, once per attempt terminated at the warning limit (with the number of warnings, never images or scores). Replaces U-13. |
+| Master prompt §13 | Phone detection, anti-spoofing, confidence, evidence | Done (backend side). Event types `PhoneDetected` and `SpoofSuspected` (weight 5, configurable); events accept `confidence` (0–1) and `evidenceReference` (≤ 300) and show them to the exam's instructors in the incidents. The backend stores only what the AI detection service reports through the exam client: it never invents a detection, and it never stores images, video or audio. The models themselves belong to the AI team (pre-exam anti-spoofing already runs through `AI_SERVICE_CONTRACT.md` §4). |
+| M | Migration `20261206150709_AddProctoringEvidence` | Additive only: two nullable columns on `ProctoringEvents`. Idempotent script and read-only impact report in `docs/migrations/`. Verified on the disposable test database only. See `DATABASE_MIGRATIONS.md`. |
+
+Already in place before Phase 13 (checked against the master prompt, not changed): instructor activation (Phase 10),
+course management and responsibility (Phases 8, 10), per-course Excel import with preview, template, history and
+idempotency (Phase 11), course-based distribution (Phase 12), attempts with server timing, autosave, auto-submit and
+termination (Phases 4, 6), MCQ auto-grading, manual grading, statistics and result release (Phases 5, 9), notifications
+with read/unread, unread count and an email outbox with retries (Phases 7, 8), audit log, rate limiting, CORS and
+Problem Details (Phases 1–8).
 
 ## Migrations
 
@@ -212,7 +249,9 @@ built as written: the National ID appears in the account email. Not changed (Pha
 (additive, with a reviewed data step), `20261202131415_AddFaceVerification` (additive), `20261202133815_AddPracticeAssessments` (additive),
 `20261204220512_AddEmailOutboxAndCourseDetails` (additive, one data step; not applied to a real database yet),
 `20261205185739_AddInstructorActivationAndCourseResponsibility` (additive, one data step; not applied to a real database
-yet), `20261206091823_AddAcademicIdentityAndImportHistory` (additive only; not applied to a real database yet). See
+yet), `20261206091823_AddAcademicIdentityAndImportHistory` (additive only; not applied to a real database yet),
+`20261206141940_AddCourseExamDistribution` (data only; not applied to a real database yet),
+`20261206150709_AddProctoringEvidence` (additive only; not applied to a real database yet). See
 `DATABASE_MIGRATIONS.md`.
 
 ## Product decisions taken (can be changed)
@@ -263,6 +302,19 @@ No production configuration was changed.
   change while `usesInitialPassword` is true, a public `/confirm-email?token=…` page calling `POST /api/auth/confirm-email`,
   and a "resend confirmation email" action while `emailConfirmed` is false. The login response has a new
   `usesInitialPassword` field before `user`.
+- *Phase 12 (2026-12-06):* the instructor exam screen must stop offering "specific students / specific groups / all
+  active students" for new exams: the exam needs a course (settings `subjectId`) and goes to the course's enrolled
+  students. Show `409 exam_course_required`, `409 exam_audience_required` ("no active student enrolled") and
+  `409 exam_audience_by_course` on publish and assignments, and the eligible count from
+  `GET /api/exams/{id}/assignments`. Keep showing the old audience for exams published before Phase 12. The course of a
+  published exam is read-only (`409 exam_not_editable`).
+- *Phase 13 (2026-12-06):* instructor exam editor: a "Generate with AI" panel (file or text, count, difficulty,
+  language) that calls `POST /api/exams/{id}/questions/generate`, shows the preview for review and edit, and adds the
+  chosen questions with `POST /api/exams/{id}/questions`; handle `503 ai_not_configured` and `502 ai_failed`. Student
+  exam lists: a "Terminated" tab (`filter=terminated`) and `terminatedExams` on the dashboard. Instructor inbox: the
+  `proctoring_alert` type links to the attempt's incidents; incidents show `confidence` and `evidenceReference`. Exam
+  page / mobile app: send `PhoneDetected` and `SpoofSuspected` with `confidence` and `evidenceReference` when the AI
+  service reports them.
 - *Sprint 3:* practice pages for students (web and mobile): lecture upload and list, "generate practice exam" with
   options, a waiting state that polls `GET /api/practice/exams/{id}`, the practice exam, the result with explanations, the
   history, and the `practice` part of the performance page. All under `/api/practice` (see `API_DOCUMENTATION.md`).
@@ -281,6 +333,7 @@ No production configuration was changed.
 Run: `dotnet test ExamProctoring.slnx` with `EXAMPROCTORING_TEST_CONNECTION` pointing to a disposable database (the
 integration tests drop and recreate it).
 
-Latest run (2026-12-06, after baseline Phase 11): 773 unit tests and 885 integration tests, all passing (2026-12-05,
+Latest run (2026-12-06, after Phase 13): 773 unit tests and 894 integration tests, all passing (after Phase 12: 773
+and 890; after Phase 11: 773 and 885; 2026-12-05,
 after Phase 10: 733 and 874; after baseline Phases 8 and 9 and decision D5: 729 and 841; 2026-12-04, after Phases 8 and 9: 715 and 840; 2026-12-02, after Sprint 1–3 phase 7: 699 and 816; after phase 6:
 676 and 779; 2026-11-19: 676 and 719; Phase 1 baseline: 471 and 654).

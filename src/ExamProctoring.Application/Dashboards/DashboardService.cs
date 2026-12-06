@@ -56,6 +56,9 @@ public sealed record StudentDashboardResponse(
 {
     // Exams that ended without the student starting them (same as the "missed" list filter).
     public int MissedExams { get; init; }
+
+    // Phase 13: attempts ended at the proctoring warning limit (also counted in CompletedExams).
+    public int TerminatedExams { get; init; }
 }
 
 // Counts for the three home screens, computed from the database on every call (nothing is cached or estimated). Each
@@ -156,6 +159,7 @@ public sealed class DashboardService(
             now)
         {
             MissedExams = await studentExams.Filtered(me, "missed", now).CountAsync(ct),
+            TerminatedExams = await studentExams.Filtered(me, "terminated", now).CountAsync(ct),
         };
     }
 
