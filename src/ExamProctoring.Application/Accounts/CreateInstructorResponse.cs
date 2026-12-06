@@ -1,14 +1,28 @@
 namespace ExamProctoring.Application.Accounts;
 
-// 201 body for instructor creation (§6.4). The only time the temporary password is ever shown (D18).
+// 201 body for instructor creation (TL-A). The account waits for activation: no password exists and none is ever
+// returned. The activation link was emailed to the instructor and expires at ActivationLinkExpiresAt.
 public sealed record CreateInstructorResponse(
     Guid Id,
     string FullName,
     string Email,
     string Role,
-    string TemporaryPassword,
-    DateTimeOffset TemporaryPasswordExpiresAt)
+    string AccountStatus,
+    DateTimeOffset ActivationLinkExpiresAt,
+    IReadOnlyList<Guid> CourseIds);
+
+// 201 body for POST /api/admin/students (Phase 11, TL-B, K2). No password of any kind is returned: InitialPassword says
+// how the student gets their first one ("national_id": the account email tells them to sign in with their National ID;
+// "activation_link": a single-use link was emailed). SubjectId is the course the student was also enrolled in, if any.
+public sealed record CreateStudentResponse(
+    Guid Id,
+    string FullName,
+    string Email,
+    string Role,
+    string AcademicId,
+    string AccountStatus,
+    string InitialPassword,
+    Guid? SubjectId)
 {
-    // Keeps the temporary password out of logs and debugger output.
-    public override string ToString() => $"CreateInstructorResponse {{ Id = {Id}, Role = {Role} }}";
+    public override string ToString() => $"CreateStudentResponse {{ Id = {Id}, Role = {Role} }}";
 }

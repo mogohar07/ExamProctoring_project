@@ -5,6 +5,7 @@ using ExamProctoring.Domain.Users;
 using ExamProctoring.Infrastructure.Identity;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -88,6 +89,10 @@ public sealed class JwtConfigurationTests(ApiFactory factory)
             builder.UseEnvironment("Development");
             builder.UseSetting("ConnectionStrings:Default", ApiFactory.TestConnectionString);
             builder.UseSetting("Jwt:SigningKey", signingKey);
+            // No outbox worker: it would deliver other tests' queued emails from the shared test database.
+            builder.ConfigureTestServices(services => services.Remove(services.Single(d =>
+                d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
+                && d.ImplementationType == typeof(ExamProctoring.Infrastructure.Email.EmailOutboxWorker))));
         }
     }
 }

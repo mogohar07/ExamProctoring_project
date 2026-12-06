@@ -7,3 +7,14 @@ public enum ExamStatus
     Published,
     Cancelled
 }
+
+// The status names clients see: the stored statuses plus Finished (a Published exam after its end time).
+public static class ExamDisplayStatus
+{
+    public const string Draft = "Draft";
+    public const string Published = "Published";
+    public const string Cancelled = "Cancelled";
+    public const string Finished = "Finished";
+
+    public static readonly IReadOnlyList<string> All = [Draft, Published, Cancelled, Finished];
+}

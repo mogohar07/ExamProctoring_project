@@ -9,4 +9,10 @@ public interface IExamSettings
 
     // The most options an MCQ may have (D32).
     int MaxMcqOptions { get; }
+
+    // The default run-time limit for a code question's tests, in seconds.
+    int DefaultCodeTimeLimitSeconds => 5;
+
+    // Seconds after the deadline during which a late autosave or submit is still accepted.
+    int SubmissionGraceSeconds => 15;
 }

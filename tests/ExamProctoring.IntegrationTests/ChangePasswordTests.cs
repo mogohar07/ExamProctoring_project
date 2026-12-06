@@ -36,7 +36,7 @@ public sealed class ChangePasswordTests(ApiFactory factory)
         var body = await response.Content.ReadAsStringAsync(Ct);
         using var json = JsonDocument.Parse(body);
         Assert.Equal(
-            new[] { "tokenType", "accessToken", "accessTokenExpiresAt", "refreshToken", "refreshTokenExpiresAt", "mustChangePassword", "user" },
+            new[] { "tokenType", "accessToken", "accessTokenExpiresAt", "refreshToken", "refreshTokenExpiresAt", "mustChangePassword", "usesInitialPassword", "user" },
             json.RootElement.EnumerateObject().Select(p => p.Name));
         Assert.False(json.RootElement.GetProperty("mustChangePassword").GetBoolean());
         Assert.DoesNotContain(NewPassword, body);

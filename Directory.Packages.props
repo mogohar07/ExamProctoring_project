@@ -29,6 +29,10 @@
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="$(AspNetCoreVersion)" />
     <!-- Reads Word (.docx) documents for the exam import (POST api/exams/import/docx). Also used by the tests to build documents. -->
     <PackageVersion Include="DocumentFormat.OpenXml" Version="3.5.1" />
+    <!-- Official Anthropic SDK: AI starter code for code questions (Infrastructure/Ai). Used only when Ai:Provider is Anthropic. -->
+    <PackageVersion Include="Anthropic" Version="13.9.0" />
+    <!-- Reads the text of lecture PDFs for the AI self-assessment (Infrastructure/Practice). Apache-2.0, no dependencies on .NET 8+. -->
+    <PackageVersion Include="PdfPig" Version="0.1.16" />
   </ItemGroup>
 
   <ItemGroup Label="Api">

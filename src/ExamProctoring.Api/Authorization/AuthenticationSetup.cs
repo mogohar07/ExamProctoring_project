@@ -51,6 +51,7 @@ public static class AuthenticationSetup
 
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUser, CurrentUser>();
+        services.AddScoped<IClientContext, HttpClientContext>();
 
         return services;
     }

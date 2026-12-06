@@ -2,7 +2,7 @@ using ExamProctoring.Application.Exams;
 
 namespace ExamProctoring.UnitTests.Exams;
 
-// Exam list parameters (D29): status Draft, Published or Cancelled in any letter case, page from 1, pageSize 1-100.
+// Exam list parameters (D29): status Draft, Published, Cancelled or Finished in any letter case, page from 1, pageSize 1-100.
 // Invalid values are rejected, never adjusted.
 public sealed class ExamListQueryValidatorTests
 {
@@ -19,6 +19,8 @@ public sealed class ExamListQueryValidatorTests
     [InlineData("draft")]
     [InlineData("PUBLISHED")]
     [InlineData("cAnCeLlEd")]
+    [InlineData("Finished")]
+    [InlineData("finished")]
     public void Status_AnExamStatus_InAnyCase_IsValid(string status) =>
         Assert.True(_validator.Validate(new ExamListQuery(status, null, null)).IsValid);
 
@@ -31,7 +33,7 @@ public sealed class ExamListQueryValidatorTests
     [InlineData(" Draft")]
     [InlineData("")]
     public void Status_AnythingElse_IsRejected(string status) =>
-        AssertOnlyFieldFails(new ExamListQuery(status, null, null), nameof(ExamListQuery.Status), "Status must be Draft, Published or Cancelled.");
+        AssertOnlyFieldFails(new ExamListQuery(status, null, null), nameof(ExamListQuery.Status), "Status must be Draft, Published, Cancelled or Finished.");
 
     [Theory]
     [InlineData(1)]

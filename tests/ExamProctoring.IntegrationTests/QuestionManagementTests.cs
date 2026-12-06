@@ -24,7 +24,12 @@ namespace ExamProctoring.IntegrationTests;
 [Collection(ApiCollection.Name)]
 public sealed class QuestionManagementTests(ApiFactory factory)
 {
-    private static readonly string[] QuestionFields = ["id", "examId", "type", "text", "marks", "modelAnswer", "position", "options"];
+    private static readonly string[] QuestionFields =
+    [
+        "id", "examId", "type", "text", "marks", "modelAnswer", "position", "options",
+        // Additive fields: multiple answers and code questions (null for Mcq/Essay).
+        "allowsMultipleAnswers", "languages", "defaultLanguage", "autoCompletionEnabled", "starterCode", "timeLimitSeconds", "testCases",
+    ];
 
     private static readonly string[] OptionFields = ["id", "text", "isCorrect", "position"];
 
@@ -182,15 +187,15 @@ public sealed class QuestionManagementTests(ApiFactory factory)
 
     [Theory]
     [InlineData("""{"text":"Q","marks":1}""", "type", "Type is required.")]
-    [InlineData("""{"type":"TrueFalse","text":"Q","marks":1}""", "type", "Type must be Mcq or Essay.")]
+    [InlineData("""{"type":"TrueFalse","text":"Q","marks":1}""", "type", "Type must be Mcq, Essay or Code.")]
     [InlineData("""{"type":"Essay","text":"   ","marks":1}""", "text", "Text is required.")]
     [InlineData("""{"type":"Essay","text":"Q","marks":0}""", "marks", "Marks must be greater than 0.")]
     [InlineData("""{"type":"Essay","text":"Q","marks":-2}""", "marks", "Marks must be greater than 0.")]
     [InlineData("""{"type":"Essay","text":"Q","marks":10000}""", "marks", "Marks must be at most 9999.99.")]
     [InlineData("""{"type":"Essay","text":"Q","marks":1.005}""", "marks", "Marks can have at most 2 decimal places.")]
     [InlineData("""{"type":"Mcq","text":"Q","marks":1,"options":[{"text":"A","isCorrect":true}]}""", "options", "An MCQ question needs at least 2 options.")]
-    [InlineData("""{"type":"Mcq","text":"Q","marks":1,"options":[{"text":"A","isCorrect":true},{"text":"B","isCorrect":true}]}""", "options", "An MCQ question needs exactly one correct option.")]
-    [InlineData("""{"type":"Mcq","text":"Q","marks":1,"options":[{"text":"A"},{"text":"B"}]}""", "options", "An MCQ question needs exactly one correct option.")]
+    [InlineData("""{"type":"Mcq","text":"Q","marks":1,"options":[{"text":"A","isCorrect":false},{"text":"B","isCorrect":false}]}""", "options", "An MCQ question needs at least one correct option.")]
+    [InlineData("""{"type":"Mcq","text":"Q","marks":1,"options":[{"text":"A"},{"text":"B"}]}""", "options", "An MCQ question needs at least one correct option.")]
     [InlineData("""{"type":"Mcq","text":"Q","marks":1,"options":[{"text":"Paris","isCorrect":true},{"text":" PARIS ","isCorrect":false}]}""", "options", "Options must not repeat the same text.")]
     [InlineData("""{"type":"Mcq","text":"Q","marks":1,"options":[{"text":"A","isCorrect":true},{"text":"  ","isCorrect":false}]}""", "options[1].text", "Option text is required.")]
     [InlineData("""{"type":"Mcq","text":"Q","marks":1,"options":[{"text":"A","isCorrect":true},{"text":"B"},null]}""", "options[2]", "Option is required.")]

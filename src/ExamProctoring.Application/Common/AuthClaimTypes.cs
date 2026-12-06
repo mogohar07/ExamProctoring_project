@@ -9,4 +9,7 @@ public static class AuthClaimTypes
     public const string Role = "role";
     public const string SecurityStamp = "sstamp";
     public const string TokenId = "jti";
+
+    // "web" for a session started from an allowed web exam origin; absent otherwise.
+    public const string Client = "cli";
 }

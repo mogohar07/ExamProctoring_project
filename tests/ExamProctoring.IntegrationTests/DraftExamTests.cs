@@ -160,6 +160,7 @@ public sealed class DraftExamTests(ApiFactory factory)
         using var created = await JsonAsync(await PostAsync(token, Path, DraftExam(Mcq(marks: 2m), Essay(marks: null))));
         var examId = created.RootElement.GetProperty("exam").GetProperty("id").GetGuid();
         var essayId = created.RootElement.GetProperty("questions")[1].GetProperty("id").GetGuid();
+        await OpenToAllStudentsAsync(token, examId);
 
         var refused = await Client(token).PostAsync($"/api/exams/{examId}/publish", null, Ct);
 
@@ -202,6 +203,7 @@ public sealed class DraftExamTests(ApiFactory factory)
         var examId = await CreateExamAsync(token);
         using var question = await JsonAsync(await PostAsync(token, $"/api/exams/{examId}/questions", Essay(marks: 5m)));
         var questionId = question.RootElement.GetProperty("id").GetGuid();
+        await OpenToAllStudentsAsync(token, examId);
         Assert.Equal(HttpStatusCode.OK, (await Client(token).PostAsync($"/api/exams/{examId}/publish", null, Ct)).StatusCode);
 
         var added = await PostAsync(token, $"/api/exams/{examId}/questions", Essay(marks: null));
@@ -273,6 +275,14 @@ public sealed class DraftExamTests(ApiFactory factory)
     {
         var user = await _api.CreateUserAsync(RoleNames.Instructor);
         return (user.Id, (await _api.LoginAsync(user)).AccessToken);
+    }
+
+    // Publishing needs an access mode with at least one active student.
+    private async Task OpenToAllStudentsAsync(string token, Guid examId)
+    {
+        await _api.CreateUserAsync(RoleNames.Student);
+        var response = await Client(token).PutAsJsonAsync($"/api/exams/{examId}/assignments", new { accessMode = "AllActiveStudents" }, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     private HttpClient Client(string token)

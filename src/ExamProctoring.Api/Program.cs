@@ -6,11 +6,41 @@ using ExamProctoring.Application;
 using ExamProctoring.Application.Common;
 using ExamProctoring.Infrastructure;
 using ExamProctoring.Infrastructure.Persistence;
+using System.Net;
+using ExamProctoring.Api.Hosting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
 
 const string WebExamCorsPolicy = "WebExamApp";
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Outside Development the API refuses to start with unsafe or incomplete hosting settings (CORS origins, AllowedHosts,
+// reset link address). See Hosting/HostingChecks.cs and docs/STAGING_DEPLOYMENT_MONSTERASP.md.
+if (!builder.Environment.IsDevelopment() && HostingChecks.Problems(builder.Configuration) is { Count: > 0 } hostingProblems)
+    throw new InvalidOperationException("The API cannot start with these settings:" + Environment.NewLine
+        + string.Join(Environment.NewLine, hostingProblems.Select(p => " - " + p)));
+
+// Behind a reverse proxy or load balancer (not needed for IIS in-process hosting, which sees the client directly):
+// ForwardedHeaders:Enabled=true reads X-Forwarded-For / X-Forwarded-Proto, so per-IP rate limits see the real client and
+// HTTPS redirection does not loop. Only the proxies listed in ForwardedHeaders:KnownProxies (IP addresses) are trusted;
+// with none listed, only a proxy on the same machine is.
+var forwarded = builder.Configuration.GetSection("ForwardedHeaders");
+var forwardedHeadersEnabled = forwarded.GetValue<bool>("Enabled");
+if (forwardedHeadersEnabled)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = forwarded.GetValue<int?>("ForwardLimit") ?? 1;
+        foreach (var proxy in forwarded.GetSection("KnownProxies").Get<string[]>() ?? [])
+        {
+            if (!IPAddress.TryParse(proxy, out var address))
+                throw new InvalidOperationException($"ForwardedHeaders:KnownProxies has an invalid IP address: '{proxy}'.");
+            options.KnownProxies.Add(address);
+        }
+    });
+}
 
 builder.Services.AddControllers()
     .ConfigureApiBehaviorOptions(options => options.InvalidModelStateResponseFactory = ErrorResults.InvalidModelState);
@@ -38,11 +68,21 @@ builder.Services.AddApplication();
 builder.Services.AddInfrastructure();
 
 // Exam settings (D26): validated before the API starts (below) and again on start.
+// Proctoring weights, heartbeat and risk thresholds (architecture §5.4).
+builder.Services.AddOptions<ExamProctoring.Application.Proctoring.ProctoringOptions>().BindConfiguration(ExamProctoring.Application.Proctoring.ProctoringOptions.SectionName)
+    .Validate(options => options.HeartbeatIntervalSeconds is >= 5 and <= 300 && options.HeartbeatGraceSeconds > options.HeartbeatIntervalSeconds
+            && options.MediumRiskFrom > 0 && options.HighRiskFrom > options.MediumRiskFrom && options.MaxEventsPerAttempt is >= 10 and <= 100000
+            && options.Weights.Values.All(w => w is >= 0 and <= 100),
+        "Proctoring settings are out of range (HeartbeatGraceSeconds must exceed HeartbeatIntervalSeconds, HighRiskFrom must exceed MediumRiskFrom, weights 0-100).")
+    .ValidateOnStart();
+
 builder.Services.AddOptions<ExamOptions>().BindConfiguration(ExamOptions.SectionName)
     .Validate(options => options.WarningLimit is >= ExamOptions.MinWarningLimit and <= ExamOptions.MaxWarningLimit,
         $"Exams:WarningLimit must be between {ExamOptions.MinWarningLimit} and {ExamOptions.MaxWarningLimit}.")
     .Validate(options => options.MaxMcqOptions >= ExamOptions.MinMaxMcqOptions,
         $"Exams:MaxMcqOptions must be at least {ExamOptions.MinMaxMcqOptions}.")
+    .Validate(options => options.DefaultCodeTimeLimitSeconds is >= ExamOptions.MinCodeTimeLimitSeconds and <= ExamOptions.MaxCodeTimeLimitSeconds,
+        $"Exams:DefaultCodeTimeLimitSeconds must be between {ExamOptions.MinCodeTimeLimitSeconds} and {ExamOptions.MaxCodeTimeLimitSeconds}.")
     .ValidateOnStart();
 
 var app = builder.Build();
@@ -59,6 +99,9 @@ await using (var scope = app.Services.CreateAsyncScope())
 {
     await scope.ServiceProvider.GetRequiredService<DataSeeder>().SeedAsync();
 }
+
+if (forwardedHeadersEnabled)
+    app.UseForwardedHeaders();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();

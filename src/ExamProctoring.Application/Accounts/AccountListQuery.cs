@@ -6,6 +6,11 @@ namespace ExamProctoring.Application.Accounts;
 // filter or the default. Role and status names match in any letter case.
 public sealed record AccountListQuery(string? Role, string? Status, int? Page, int? PageSize)
 {
+    public const int SearchMaxLength = 200;
+
+    // Optional: part of the full name or email (any letter case), or an exact account id.
+    public string? Search { get; init; }
+
     public const int DefaultPageSize = 20;
     public const int MaxPageSize = 100;
 

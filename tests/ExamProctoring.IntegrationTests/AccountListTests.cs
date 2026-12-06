@@ -10,6 +10,7 @@ using ExamProctoring.Infrastructure.Persistence;
 using ExamProctoring.IntegrationTests.TestSupport;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -355,12 +356,14 @@ public sealed class AccountListTests(AccountListHost host) : IClassFixture<Accou
         var student = await CreateAccountAsync(RoleNames.Student, BaseTime);
         var instructor = await CreateAccountAsync(RoleNames.Instructor, BaseTime.AddMinutes(1));
         var session = await _api.LoginAsync(student);
-        var issued = await _api.PostWithoutBodyAsync($"/api/admin/accounts/{instructor.Id}/temporary-password", admin);
-        Assert.Equal(HttpStatusCode.OK, issued.StatusCode);
-        using var issuedJson = await JsonAsync(issued);
-        var temporaryPassword = issuedJson.RootElement.GetProperty("temporaryPassword").GetString()!;
+        // A reset link emailed by the Admin (U-10): its token must never appear either.
+        var issued = await _api.PostWithoutBodyAsync($"/api/admin/accounts/{instructor.Id}/password-reset", admin);
+        Assert.Equal(HttpStatusCode.Accepted, issued.StatusCode);
+        var emailBody = Assert.Single(host.Emails.To(instructor.Email!)).TextBody;
+        var resetToken = Uri.UnescapeDataString(System.Text.RegularExpressions.Regex.Match(emailBody, @"/reset-password\?token=([A-Za-z0-9_\-%]+)").Groups[1].Value);
+        Assert.NotEmpty(resetToken);
 
-        var secrets = new List<string> { temporaryPassword, session.AccessToken, session.RefreshToken, Hash(session.RefreshToken) };
+        var secrets = new List<string> { resetToken, session.AccessToken, session.RefreshToken, Hash(session.RefreshToken) };
         foreach (var id in new[] { student.Id, instructor.Id })
         {
             var stored = await _api.FindUserAsync(id);
@@ -531,7 +534,18 @@ public sealed class AccountListHost : WebApplicationFactory<Program>, IAsyncLife
         builder.UseSetting("Jwt:SigningKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)));
         builder.UseSetting("Seed:AdminEmail", ApiFactory.SeedAdminEmail);
         builder.UseSetting("Seed:AdminPassword", ApiFactory.SeedAdminPassword);
+        // Emails go to this database's outbox and are captured; no worker sends them.
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddScoped<ExamProctoring.Application.Abstractions.IEmailQueue>(sp => new CapturingOutboxEmailQueue(Emails,
+                ActivatorUtilities.CreateInstance<ExamProctoring.Infrastructure.Email.OutboxEmailQueue>(sp)));
+            services.Remove(services.Single(d => d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
+                && d.ImplementationType == typeof(ExamProctoring.Infrastructure.Email.EmailOutboxWorker)));
+        });
     }
+
+    // Emails the API queued (the Admin's reset link), instead of sending them.
+    public CapturingEmailQueue Emails { get; } = new();
 
     private AppDbContext CreateContext() =>
         new(new DbContextOptionsBuilder<AppDbContext>()

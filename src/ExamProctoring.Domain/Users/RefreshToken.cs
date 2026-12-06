@@ -22,4 +22,8 @@ public class RefreshToken
     public string? RevokedReason { get; set; }
 
     public Guid? ReplacedByTokenId { get; set; }
+
+    // "web" when the session was started from an allowed web exam origin (Cors:WebExamOrigins); null otherwise. Kept by
+    // every rotation of the family. Exam-taking requires a web session.
+    public string? ClientKind { get; set; }
 }

@@ -17,6 +17,8 @@ public sealed class CurrentUser(IHttpContextAccessor httpContextAccessor) : ICur
     public string SecurityStamp => Principal.FindFirst(AuthClaimTypes.SecurityStamp)?.Value
         ?? throw new InvalidOperationException("The access token has no security stamp.");
 
+    public string? ClientKind => Principal.FindFirst(AuthClaimTypes.Client)?.Value;
+
     private ClaimsPrincipal Principal =>
         httpContextAccessor.HttpContext?.User is { Identity.IsAuthenticated: true } user
             ? user

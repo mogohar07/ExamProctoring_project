@@ -480,3 +480,7 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Examora private runtime data: identity document images, data protection keys, development mail pickup.
+# Never commit these.
+**/App_Data/

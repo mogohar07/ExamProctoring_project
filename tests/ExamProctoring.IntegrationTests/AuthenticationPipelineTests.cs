@@ -43,7 +43,7 @@ public sealed class AuthenticationPipelineTests(ApiFactory factory)
         var body = await response.Content.ReadAsStringAsync(Ct);
         using var json = JsonDocument.Parse(body);
         Assert.Equal(
-            new[] { "id", "fullName", "email", "role", "mustChangePassword" },
+            new[] { "id", "fullName", "email", "role", "mustChangePassword", "usesInitialPassword", "emailConfirmed" },
             json.RootElement.EnumerateObject().Select(p => p.Name));
         Assert.Equal(user.Id, json.RootElement.GetProperty("id").GetGuid());
         Assert.Equal(user.FullName, json.RootElement.GetProperty("fullName").GetString());
@@ -255,9 +255,11 @@ public sealed class AuthenticationPipelineTests(ApiFactory factory)
             .Select(e => e.RoutePattern.RawText!.TrimStart('/'))
             .Order();
 
-        // §6.7: register, login, refresh and the health check, plus the Development OpenAPI document.
+        // §6.7: register, login, refresh, password recovery, account activation (TL-A), email confirmation (U-9, Phase 11)
+        // and the health check, plus the Development OpenAPI document. Resending a confirmation email needs a token.
         Assert.Equal(
-            new[] { "api/auth/login", "api/auth/refresh", "api/auth/register", "health", "openapi/{documentName}.json" },
+            new[] { "api/auth/activate", "api/auth/confirm-email", "api/auth/forgot-password", "api/auth/login", "api/auth/refresh", "api/auth/register", "api/auth/reset-password",
+                "health", "openapi/{documentName}.json" },
             anonymous);
     }
 

@@ -21,6 +21,20 @@ public class ApplicationUserConfiguration : IEntityTypeConfiguration<Application
             .IsUnique()
             .HasFilter("[NormalizedEmail] IS NOT NULL");
 
+        // Phase 11 academic identity (TL-B, U-8). The National ID is never stored, only its keyed hash (HMAC-SHA256, hex).
+        builder.Property(u => u.AcademicId).HasMaxLength(ApplicationUser.AcademicIdMaxLength);
+        builder.Property(u => u.InstitutionCode).HasMaxLength(ApplicationUser.InstitutionCodeMaxLength);
+        builder.Property(u => u.NationalIdHash).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+        builder.Property(u => u.UsesInitialPassword).HasDefaultValue(false);
+
+        // One account per Academic ID and per National ID within an institution. Accounts without them are not checked.
+        builder.HasIndex(u => new { u.InstitutionCode, u.AcademicId })
+            .IsUnique()
+            .HasFilter("[InstitutionCode] IS NOT NULL AND [AcademicId] IS NOT NULL");
+        builder.HasIndex(u => new { u.InstitutionCode, u.NationalIdHash })
+            .IsUnique()
+            .HasFilter("[InstitutionCode] IS NOT NULL AND [NationalIdHash] IS NOT NULL");
+
         // Admin account lists.
         builder.HasIndex(u => new { u.AccountStatus, u.CreatedAt });
 

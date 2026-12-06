@@ -1,0 +1,118 @@
+# Staging deployment on MonsterASP.NET
+
+Purpose: a **temporary staging/testing** API so the React and Flutter teams can integrate against a public URL. It is not
+the production launch. Use **test data only**: never real student identity documents, never a copy of a real database.
+
+Status: prepared, **not deployed**. Nothing below has been run against MonsterASP.
+
+## 1. What MonsterASP.NET gives (Free plan, as stated on monsterasp.net on 2026-12-02)
+
+| Item | Free plan |
+|---|---|
+| Runtime | .NET 10 supported; IIS, in-process hosting recommended; 32-bit app pool by default (64-bit optional). |
+| Site | 1 website, **256 MB RAM** (the app pool is recycled when the app reaches it), 5 GB storage. |
+| Database | 1 database, **1 GB**, MSSQL. |
+| Address | `*.runasp.net` or `*.tryasp.net` subdomain only. |
+| HTTPS | Let's Encrypt **on request by support ticket** (automatic only on Premium). |
+| Email | **Free sites cannot send email.** |
+| Backups | None on Free. |
+| Deploy | Visual Studio Web Deploy (publish profile from the control panel), FTP/SFTP, or GitHub with manual pull and publish. |
+| Settings | Environment variables per website, applied on the next application start. |
+
+Not stated on their pages, to be checked on the first deployment: idle shutdown of the app pool, outbound connections
+(Judge0, the AI service, an SMTP server), and remote access to the database from SQL Server Management Studio.
+
+## 2. One-time setup in the MonsterASP control panel (done by you)
+
+1. Create the website, for example `examora-api` (address `https://examora-api.runasp.net`). Choose .NET 10.
+2. Create **one new MSSQL database for staging**. Do not reuse or copy your development database.
+3. Switch the application pool to **64-bit** (Scripting / application pool settings).
+4. Open a support ticket to enable **HTTPS (Let's Encrypt)** for the subdomain.
+5. Create a folder for private files **outside** `wwwroot` if the panel allows it (for example `data`); otherwise a folder
+   inside the site that Web Deploy will not delete (see step 4 of §4). It will hold:
+   - `data/identity-documents` (encrypted ID photos and registered face photos, later also lecture files),
+   - `data/keys` (Data Protection keys: **losing them makes every stored document unreadable**).
+6. Keep every password and key in a password manager. Do not post them in chats or commit them.
+
+## 3. Environment variables (control panel → website → environment variables)
+
+Names use `__` for nested settings. Values marked *secret* must be new values made only for staging.
+
+| Variable | Example / rule |
+|---|---|
+| `ASPNETCORE_ENVIRONMENT` | `Staging` |
+| `ConnectionStrings__Default` | *secret*. From the panel's database page; add `TrustServerCertificate=True` only if their server requires it. |
+| `Jwt__SigningKey` | *secret*. At least 64 random bytes, Base64 (PowerShell: `[Convert]::ToBase64String((1..64 \| % { Get-Random -Max 256 }) -as [byte[]])`). |
+| `Seed__AdminEmail`, `Seed__AdminPassword` | *secret*. The first admin, created at first start only if no admin exists. Change the password after the first login. |
+| `AllowedHosts` | `examora-api.runasp.net` (the API's own host name). Required: the API refuses to start with `*`. |
+| `Cors__WebExamOrigins__0` | The React staging site, e.g. `https://examora-web.runasp.net` (https, no trailing slash). |
+| `Cors__WebExamOrigins__1` | Optional: `http://localhost:5173` so React developers can use the staging API from their machines. Needs `Cors__AllowLocalhostOrigins=true` (already true in `appsettings.Staging.json`). |
+| `IdentityDocuments__RootPath` | Absolute path of `data/identity-documents` (from the panel's file manager). |
+| `IdentityDocuments__KeysPath` | Absolute path of `data/keys`. |
+| `Proctoring__RequireConsent` | `true` (default). Set `false` only while the React exam page has no consent step. |
+| `CodeExecution__Provider`, `CodeExecution__Judge0__BaseUrl`, `CodeExecution__Judge0__AuthToken` | Optional. `Judge0` and a reachable Judge0 instance. Student code never runs on the API server. Leave `Disabled` otherwise. |
+| `Ai__Provider`, `Ai__Anthropic__ApiKey` | Optional, costs money per call: only with your approval. |
+| `FaceVerification__Provider` | `Disabled` (default). `AiService` only once the AI team's service is reachable over **https** and passed the checks in `AI_SERVICE_CONTRACT.md` §6; then also `AiService__BaseUrl` (https) and `AiService__ApiKey` (*secret*). While Disabled, faces cannot be registered and exams cannot require the identity check. Test photos only, of people who agreed. |
+| `PracticeGeneration__Provider` | `Disabled` (default): students can upload lectures but not generate practice exams. `AiService` once the AI team's question endpoint (`AI_SERVICE_CONTRACT.md` §5) is reachable over **https** (uses `AiService__BaseUrl`/`AiService__ApiKey`). `Anthropic` uses `Ai__Anthropic__ApiKey` and **costs money per generation**: only with your approval. Never switched automatically. |
+| `ForwardedHeaders__Enabled` | Leave `false` on IIS in-process hosting. Only if a proxy in front of IIS hides the client IP: `true` plus `ForwardedHeaders__KnownProxies__0=<proxy IP>`. |
+
+Email stays `Disabled` on the Free plan (`appsettings.Staging.json`). Password reset by email (the user's own request and
+the admin's reset email, which replaced the temporary-password action on 4 December) therefore does not work on staging:
+the emails are marked `Skipped`. `Pickup` mode is refused outside Development (decision D5), so staging can use only
+`Disabled` or `Smtp`; test email with a plan that allows SMTP.
+
+The API checks these settings at start (outside Development) and refuses to start, with a list of problems, when
+`Cors:WebExamOrigins` is empty or unsafe (`*`, `http://` other than allowed localhost, a path), when `AllowedHosts` is `*`,
+or when email is enabled without an https `PasswordReset:FrontendBaseUrl`. Separately, it refuses to start with
+`Email:Mode=Pickup` (D5). Secrets are never printed.
+
+## 4. Database migrations (staging test database only)
+
+The API never applies migrations itself.
+
+1. On your computer, from `D:\Grad Project\Examora\Backend`, generate one idempotent script from the committed code:
+   ```powershell
+   dotnet ef migrations script --idempotent `
+     --project src/ExamProctoring.Infrastructure --startup-project src/ExamProctoring.Api `
+     -o staging-migrations.sql
+   ```
+   (`dotnet ef` needs a connection string only to build the context; any local value works, nothing is applied.)
+2. Run `staging-migrations.sql` against the **staging database** with SQL Server Management Studio (if remote access is
+   allowed) or the panel's SQL tool. The script checks `__EFMigrationsHistory` and only runs missing steps, so running it
+   again is safe.
+3. Check: `SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId` lists all 11 migrations, the last being
+   `20261202133815_AddPracticeAssessments`.
+
+## 5. Publish
+
+1. `dotnet publish src/ExamProctoring.Api -c Release -r win-x64 --self-contained false -o publish`
+   (`web.config` in the project is published with it: in-process hosting, WebDAV removed so PUT/DELETE work, `App_Data`
+   hidden, 12 MB request limit).
+2. Deploy `publish` with the Web Deploy profile from the panel (or FTP). With Web Deploy, tick "exclude App_Data" / do not
+   delete extra files at destination, so the private `data` folder is never removed.
+3. Restart the site so the environment variables are read.
+
+## 6. Checks after each deployment
+
+Record the real result of each step (pass/fail and what was seen):
+
+1. `GET https://examora-api.runasp.net/health` → `200 Healthy` (the API runs and reaches the database).
+2. Admin login (`POST /api/auth/login`) and `POST /api/auth/refresh`.
+3. CORS: a browser call from the React staging origin works; a call from another origin is refused.
+4. Create an instructor; import 2 test students from the Excel template; add a test ID photo to one of them.
+5. Instructor: create an exam (or import a Word file), choose an access mode, publish.
+6. Student (on the React staging site): start, answer, submit; for an MCQ-only exam the score shows at once.
+7. Student on the Flutter app (mobile login): dashboard, results, performance.
+8. Restart the site, then open the test ID photo again (proves the `data` folder and keys persist).
+9. Student: upload a test lecture PDF and a .docx (practice page). With a generation provider configured and approved,
+   generate a practice exam, take it, and check the result and `/api/me/performance` → `practice`.
+10. Optional: code run (Judge0), face verification (AI team service) and AI features only if configured and approved.
+
+## 7. Known limits of this staging
+
+- No email (Free plan). No backups. 256 MB RAM: very large uploads or many parallel users can recycle the app pool.
+  Lecture files (up to 10 MB) are read in memory; practice exams are generated one at a time.
+- Background jobs (auto-submit at the deadline, code grading) run inside the API. If IIS stops an idle site they pause until
+  the next request; expired attempts are also closed whenever they are read, so results stay correct, only later.
+- Only one API instance must run (the background jobs assume one).
+- The Free plan is described by the vendor as without guarantees; it is not for production.

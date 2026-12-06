@@ -20,6 +20,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     // Without it, every request gets a new address, so per-IP limits never interfere with other tests.
     public const string ClientIpHeader = "X-Test-Client-IP";
 
+    public const string WebOrigin = "http://localhost:5173";
+
     // Local Windows authentication, no password. Override with EXAMPROCTORING_TEST_CONNECTION if needed.
     internal static readonly string TestConnectionString =
         Environment.GetEnvironmentVariable("EXAMPROCTORING_TEST_CONNECTION")
@@ -33,8 +35,30 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     internal const string SeedAdminEmail = "seed.admin@examproctoring.test";
     internal static readonly string SeedAdminPassword = "Aa1" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
 
+    // Phase 11 student accounts: generated emails are {AcademicId}@uni.test; the National ID hash key is random per run.
+    public const string UniversityDomain = "uni.test";
+    private static readonly string TestNationalIdHashKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
     // The API's clock for this test host. Tests can freeze it or move it forward for expiry checks.
     public TestClock Clock { get; } = new();
+
+    // The code-execution service stand-in (off unless a test turns it on).
+    public FakeCodeRunner CodeRunner { get; } = new();
+
+    // The AI team's face service stand-in (off unless a test turns it on).
+    public FakeFaceService Faces { get; } = new();
+
+    // The practice question generator stand-in (off unless a test turns it on).
+    public FakePracticeGenerator Practice { get; } = new();
+
+    // Emails the API queued (password reset links), instead of sending them.
+    public CapturingEmailQueue Emails { get; } = new();
+
+    // The mail server stand-in used when EmailOutboxTests run the outbox processor.
+    public FakeEmailSender EmailSender { get; } = new();
+
+    // Identity document files and data protection keys of this test run, in a temporary folder.
+    internal static readonly string PrivateStorageRoot = Path.Combine(Path.GetTempPath(), "examora-tests", Guid.NewGuid().ToString("N"));
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -43,6 +67,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Jwt:SigningKey", TestSigningKey);
         builder.UseSetting("Seed:AdminEmail", SeedAdminEmail);
         builder.UseSetting("Seed:AdminPassword", SeedAdminPassword);
+        builder.UseSetting("IdentityDocuments:RootPath", Path.Combine(PrivateStorageRoot, "documents"));
+        builder.UseSetting("IdentityDocuments:KeysPath", Path.Combine(PrivateStorageRoot, "keys"));
+        // The website origin for exam-taking (StudentExamTests send it as the browser would).
+        builder.UseSetting("Cors:WebExamOrigins:0", WebOrigin);
+        builder.UseSetting("StudentAccounts:UniversityDomain", UniversityDomain);
+        builder.UseSetting("StudentAccounts:NationalIdHashKey", TestNationalIdHashKey);
         builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, TestClientIpStartupFilter>());
 
         // Test-only endpoints (TestSupport/AuthorizationProbeController) that exercise the authorization policies.
@@ -53,6 +83,22 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
             // The real time unless a test freezes or advances it (TestSupport/TestClock).
             services.AddSingleton<IClock>(Clock);
+            // Emails go to the real outbox table and are captured; the outbox worker is removed below, so nothing is sent.
+            services.AddScoped<IEmailQueue>(sp => new CapturingOutboxEmailQueue(Emails,
+                ActivatorUtilities.CreateInstance<ExamProctoring.Infrastructure.Email.OutboxEmailQueue>(sp)));
+            services.AddScoped<IEmailSender>(_ => EmailSender);
+            services.AddScoped<ExamProctoring.Application.CodeExecution.ICodeRunner>(_ =>
+                CodeRunner.Enabled ? CodeRunner : new ExamProctoring.Infrastructure.CodeExecution.DisabledCodeRunner());
+            services.AddScoped<ExamProctoring.Application.Identity.IFaceVerificationService>(_ =>
+                Faces.Enabled ? Faces : new ExamProctoring.Infrastructure.Ai.DisabledFaceVerificationService());
+            services.AddScoped<ExamProctoring.Application.Practice.IPracticeQuestionGenerator>(_ =>
+                Practice.Enabled ? Practice : new ExamProctoring.Infrastructure.Ai.DisabledPracticeGenerator());
+            // Tests run generation passes themselves (PracticeGenerationService), so no background pass races with them.
+            services.Remove(services.Single(d => d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
+                && d.ImplementationType == typeof(ExamProctoring.Infrastructure.Practice.PracticeGenerationWorker)));
+            // Likewise for the email outbox (EmailOutboxTests run EmailOutboxProcessor themselves).
+            services.Remove(services.Single(d => d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
+                && d.ImplementationType == typeof(ExamProctoring.Infrastructure.Email.EmailOutboxWorker)));
         });
     }
 

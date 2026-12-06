@@ -10,4 +10,7 @@ public interface ICurrentUser
 
     // The security stamp the access token was issued with; the account gate has checked it matched the account.
     string SecurityStamp { get; }
+
+    // "web" when the session was started from the web exam app (see ClientKinds); otherwise null.
+    string? ClientKind => null;
 }

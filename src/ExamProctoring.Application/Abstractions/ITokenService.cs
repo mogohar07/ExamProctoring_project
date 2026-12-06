@@ -6,7 +6,8 @@ namespace ExamProctoring.Application.Abstractions;
 public interface ITokenService
 {
     // A signed JWT for this user and their single role, valid for Jwt:AccessTokenMinutes.
-    AccessToken CreateAccessToken(ApplicationUser user, string role);
+    // clientKind "web" adds the client claim (exam-taking needs it); null leaves it out.
+    AccessToken CreateAccessToken(ApplicationUser user, string role, string? clientKind = null);
 
     // A new random refresh token, the hash to store, and its expiry (Jwt:RefreshTokenDays). Only the hash is stored.
     GeneratedRefreshToken CreateRefreshToken();
