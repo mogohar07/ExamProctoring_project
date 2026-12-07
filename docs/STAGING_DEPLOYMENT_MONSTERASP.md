@@ -3,8 +3,9 @@
 Purpose: a **temporary staging/testing** API so the React and Flutter teams can integrate against a public URL. It is not
 the production launch. Use **test data only**: never real student identity documents, never a copy of a real database.
 
-Status: prepared, **not deployed**. Nothing below has been run against MonsterASP. Updated 2026-12-06 for Phases 8 to 13
-(email outbox, instructor activation, per-course student import, course-based distribution, AI question generation).
+Status: **first deployed 2026-12-07** to `https://examora-api.runasp.net` (Free plan) from branch
+`feature/course-exam-distribution` (Phases 8 to 13). Checked: `/health` → `Healthy`, admin login → role `Admin`. The notes
+marked *Found on 2026-12-07* below come from that first deployment.
 
 **Read first (blocking on the Free plan):** instructors are created without a password and activate their account only
 through the emailed link (TL-A). The Free plan cannot send email, so **an instructor created on a Free-plan staging site
@@ -33,10 +34,13 @@ Not stated on their pages, to be checked on the first deployment: idle shutdown 
 
 1. Create the website, for example `examora-api` (address `https://examora-api.runasp.net`). Choose .NET 10.
 2. Create **one new MSSQL database for staging**. Do not reuse or copy your development database.
-3. Switch the application pool to **64-bit** (Scripting / application pool settings).
-4. Open a support ticket to enable **HTTPS (Let's Encrypt)** for the subdomain.
-5. Create a folder for private files **outside** `wwwroot` if the panel allows it (for example `data`); otherwise a folder
-   inside the site that Web Deploy will not delete (see step 4 of §4). It will hold:
+3. Switch the application pool to **64-bit** (Scripting / application pool settings). *Found on 2026-12-07:* a new site
+   was already .NET Core, Integrated, 64-bit.
+4. Enable **HTTPS (Let's Encrypt)** for the subdomain. *Found on 2026-12-07:* the panel's HTTPS page has an "Enable HTTPS"
+   button that works on the Free plan (no ticket needed); the certificate renews automatically.
+5. Create a folder for private files **outside** `wwwroot` (for example `data`). *Found on 2026-12-07:* the file manager's
+   Home holds `data`, `private` and `wwwroot` side by side, and the API runs from `wwwroot`, so the relative settings
+   `../data/identity-documents` and `../data/keys` work (relative paths are resolved from the API's folder). It will hold:
    - `data/identity-documents` (encrypted ID photos and registered face photos, later also lecture files),
    - `data/keys` (Data Protection keys: **losing them makes every stored document unreadable**).
 6. Keep every password and key in a password manager. Do not post them in chats or commit them.
@@ -89,9 +93,10 @@ The API never applies migrations itself.
      -o staging-migrations.sql
    ```
    (`dotnet ef` needs a connection string only to build the context; any local value works, nothing is applied.)
-2. Run `staging-migrations.sql` against the **staging database** with SQL Server Management Studio (if remote access is
-   allowed) or the panel's SQL tool. The script checks `__EFMigrationsHistory` and only runs missing steps, so running it
-   again is safe.
+2. Run `staging-migrations.sql` against the **staging database**. The script checks `__EFMigrationsHistory` and only runs
+   missing steps, so running it again is safe. *Found on 2026-12-07:* use the database page → **Import SQL** → "Upload SQL
+   file" → "Import SQL file" (it handles the script's `GO` lines; the first import took 1 second). SSMS from outside does
+   not connect while the database's remote access is off (port 1433 closed), and the panel's Adminer cannot run `GO`.
 3. Check: `SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId` lists all 16 migrations, the last being
    `20261206150709_AddProctoringEvidence`.
 
@@ -102,11 +107,18 @@ course rule, and Phases 8 and 10 have data steps. A new, empty staging database 
 ## 5. Publish
 
 1. `dotnet publish src/ExamProctoring.Api -c Release -r win-x64 --self-contained false -o publish`
-   (`web.config` in the project is published with it: in-process hosting, WebDAV removed so PUT/DELETE work, `App_Data`
-   hidden, 12 MB request limit).
+   (`web.config` in the project is published with it: in-process hosting, WebDAV removed so PUT/DELETE work).
+   *Found on 2026-12-07:* keep `web.config` minimal. With a `<security><requestFiltering>` or `<httpProtocol>` section every
+   request returned a generic IIS "500 - Internal server error", the API never started and the stdout log stayed empty;
+   without them `/health` returned `Healthy`. Request sizes are limited per endpoint in the API (`[RequestSizeLimit]`).
 2. Deploy `publish` with the Web Deploy profile from the panel (or FTP). With Web Deploy, tick "exclude App_Data" / do not
-   delete extra files at destination, so the private `data` folder is never removed.
+   delete extra files at destination, so the private `data` folder is never removed. *Found on 2026-12-07:* simplest is to
+   zip the contents of `publish`, upload the zip into `wwwroot` with the file manager and click **Unzip** (target
+   `/wwwroot/`, overwrite, restart the application pool), then delete the zip.
 3. Restart the site so the environment variables are read.
+4. If the site shows only a generic "500 - Internal server error": create `wwwroot/logs`, set `stdoutLogEnabled="true"` in
+   the deployed `web.config`, restart, request `/health` and read `logs/stdout_*.log` (the API lists its start-up problems
+   there, never secrets). Set it back to `false` afterwards.
 
 ## 6. Checks after each deployment
 
