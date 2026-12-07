@@ -49,8 +49,13 @@ builder.Services.AddControllers()
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
-// OpenAPI document at /openapi/v1.json (served in Development only, see below).
-builder.Services.AddOpenApi();
+// OpenAPI document at /openapi/v1.json and Swagger UI at /swagger: always in Development; elsewhere only with
+// Swagger:Enabled=true (staging, so the React and Flutter developers can read and try the API); never in Production.
+var swaggerRequested = builder.Configuration.GetValue<bool>("Swagger:Enabled");
+if (swaggerRequested && builder.Environment.IsProduction())
+    throw new InvalidOperationException("Swagger:Enabled is not allowed in the Production environment. Remove the setting.");
+var swaggerEnabled = builder.Environment.IsDevelopment() || swaggerRequested;
+builder.Services.AddOpenApi(options => options.AddDocumentTransformer<BearerSecuritySchemeTransformer>());
 
 // CORS: only the configured web exam app origins (§6.7). Empty list = no cross-origin browser access.
 var webExamOrigins = builder.Configuration.GetSection("Cors:WebExamOrigins").Get<string[]>() ?? [];
@@ -106,15 +111,14 @@ if (forwardedHeadersEnabled)
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
-if (app.Environment.IsDevelopment())
+if (!app.Environment.IsDevelopment())
+    app.UseHsts();
+
+if (swaggerEnabled)
 {
     // Anonymous, or the fallback policy would require a token for the document.
     app.MapOpenApi().AllowAnonymous();
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "ExamProctoring API v1"));
-}
-else
-{
-    app.UseHsts();
 }
 
 app.UseHttpsRedirection();

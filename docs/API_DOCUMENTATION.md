@@ -4,7 +4,8 @@ Base path `/api`. JSON uses camelCase. Errors are RFC 9457 ProblemDetails (`appl
 and, for field errors, `errors: { field: [messages] }`. Every endpoint needs a bearer access token unless it says
 **anonymous**. Roles: Admin, Instructor, Student. Another instructor's exam is answered like an unknown one (404).
 
-The OpenAPI document is served at `/openapi/v1.json` (Swagger UI at `/swagger`) in Development.
+The OpenAPI document is served at `/openapi/v1.json` (Swagger UI at `/swagger`) in Development, and on staging when
+`Swagger:Enabled` is `true` (never in Production). Swagger UI's "Authorize" button takes the `accessToken` from `/auth/login`.
 
 This file lists every endpoint. Endpoints marked *new* were added on 2026-11-19, *Sprint 1–3* on 2026-12-02 and *Phase 8* or
 *Phase 9* on 2026-12-04; existing endpoints keep their contracts, except where *additive* is noted (new response fields,
