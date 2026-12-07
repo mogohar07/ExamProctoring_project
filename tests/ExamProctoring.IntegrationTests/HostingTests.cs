@@ -120,8 +120,42 @@ public sealed class HostingTests(ApiFactory factory)
         var refused = await client.SendAsync(Preflight("https://evil.example"), Ct);
         Assert.False(refused.Headers.Contains("Access-Control-Allow-Origin"));
 
-        // No OpenAPI document outside Development.
+        // No OpenAPI document or Swagger UI outside Development unless Swagger:Enabled is set.
         Assert.NotEqual(HttpStatusCode.OK, (await client.GetAsync("/openapi/v1.json", Ct)).StatusCode);
+        Assert.NotEqual(HttpStatusCode.OK, (await client.GetAsync("/swagger/index.html", Ct)).StatusCode);
+    }
+
+    // Swagger:Enabled lets the React and Flutter developers read and try the staging API.
+    [Fact]
+    public async Task Staging_WithSwaggerEnabled_ServesTheDocumentAndSwaggerUi()
+    {
+        using var staging = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Staging");
+            builder.UseSetting("AllowedHosts", "localhost");
+            builder.UseSetting("Cors:WebExamOrigins:0", "https://examora-web.example");
+            builder.UseSetting("Swagger:Enabled", "true");
+        });
+        var client = staging.CreateClient();
+
+        var document = await client.GetAsync("/openapi/v1.json", Ct);
+        Assert.Equal(HttpStatusCode.OK, document.StatusCode);
+        Assert.Contains("\"bearer\"", await document.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/swagger/index.html", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public void Production_WithSwaggerEnabled_RefusesToStart()
+    {
+        using var production = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("AllowedHosts", "localhost");
+            builder.UseSetting("Cors:WebExamOrigins:0", "https://examora-web.example");
+            builder.UseSetting("Swagger:Enabled", "true");
+        });
+        var error = Assert.ThrowsAny<Exception>(() => production.CreateClient());
+        Assert.Contains("Swagger:Enabled is not allowed in the Production environment", error.ToString());
     }
 
     [Fact]

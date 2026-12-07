@@ -70,6 +70,7 @@ Names use `__` for nested settings. Values marked *secret* must be new values ma
 | `StudentAccounts__InstitutionCode` | Optional; defaults to the domain. |
 | `PasswordReset__FrontendBaseUrl` | The React staging site (https), used in reset, activation and email-confirmation links. Required (https) when email is enabled. |
 | `Email__Mode`, `Email__FromAddress`, `Email__Smtp__Host`, `Email__Smtp__Port`, `Email__Smtp__UserName`, `Email__Smtp__Password` | `Smtp` plus the provider's values (*secret* password) on a plan that can send email. `Disabled` on the Free plan (see the note at the top). |
+| `Swagger__Enabled` | Optional. `true` serves Swagger UI at `/swagger` and the OpenAPI document at `/openapi/v1.json` (anonymous), so the React and Flutter developers can read and try the API: sign in with `POST /api/auth/login`, then "Authorize" with the `accessToken`. Remove it (or `false`) to hide them. Refused in Production. |
 | `ForwardedHeaders__Enabled` | Leave `false` on IIS in-process hosting. Only if a proxy in front of IIS hides the client IP: `true` plus `ForwardedHeaders__KnownProxies__0=<proxy IP>`. |
 
 Email stays `Disabled` on the Free plan (`appsettings.Staging.json`). Password reset by email (the user's own request and
