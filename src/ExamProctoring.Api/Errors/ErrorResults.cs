@@ -67,6 +67,7 @@ public static class ErrorResults
         [ErrorCodes.BackNavigationDisabled] = StatusCodes.Status409Conflict,
         [ErrorCodes.AttemptNotSubmitted] = StatusCodes.Status409Conflict,
         [ErrorCodes.ResultsNotReady] = StatusCodes.Status409Conflict,
+        [ErrorCodes.ExamNotEnded] = StatusCodes.Status409Conflict,
         [ErrorCodes.ResultNotAvailable] = StatusCodes.Status404NotFound,
         [ErrorCodes.CodeExecutionUnavailable] = StatusCodes.Status503ServiceUnavailable,
         [ErrorCodes.AiNotConfigured] = StatusCodes.Status503ServiceUnavailable,

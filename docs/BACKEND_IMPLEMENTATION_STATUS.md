@@ -242,6 +242,12 @@ termination (Phases 4, 6), MCQ auto-grading, manual grading, statistics and resu
 with read/unread, unread count and an email outbox with retries (Phases 7, 8), audit log, rate limiting, CORS and
 Problem Details (Phases 1–8).
 
+## FR-31: anti-collusion report (2026-12-11)
+
+| Feature | State |
+|---|---|
+| Collusion report | Done. `GET /api/exams/{id}/collusion` for the instructors who manage the exam, after a published exam has ended (`409 exam_not_ended` before). For each Essay and Code question, every pair of answers is compared with the Jaccard similarity of their 3-word sequences, after normalizing case, punctuation and Arabic letters (diacritics, tatweel, alef/yeh/teh marbuta forms). Pairs at or above `Collusion:ThresholdPercent` (80) are listed, most similar first; answers under `Collusion:MinWords` (15) are skipped. Calculated on request like the integrity report: **no table and no migration**. Advisory only; never shown to students. See `PROCTORING_SETUP.md`. |
+
 ## Migrations
 
 `20261119192231_AddAccountsAcademicsAndExamAuthoring`, `20261119200034_AddExamAttempts`,
@@ -315,6 +321,9 @@ No production configuration was changed.
   `proctoring_alert` type links to the attempt's incidents; incidents show `confidence` and `evidenceReference`. Exam
   page / mobile app: send `PhoneDetected` and `SpoofSuspected` with `confidence` and `evidenceReference` when the AI
   service reports them.
+- *FR-31 (2026-12-11):* instructor exam report page (web and mobile): a "Similar answers" section that calls
+  `GET /api/exams/{id}/collusion` after the exam ends, lists each question's flagged pairs (both students and the
+  similarity percentage) and links to each attempt's review; show `409 exam_not_ended` as "available after the exam ends".
 - *Sprint 3:* practice pages for students (web and mobile): lecture upload and list, "generate practice exam" with
   options, a waiting state that polls `GET /api/practice/exams/{id}`, the practice exam, the result with explanations, the
   history, and the `practice` part of the performance page. All under `/api/practice` (see `API_DOCUMENTATION.md`).
@@ -333,7 +342,8 @@ No production configuration was changed.
 Run: `dotnet test ExamProctoring.slnx` with `EXAMPROCTORING_TEST_CONNECTION` pointing to a disposable database (the
 integration tests drop and recreate it).
 
-Latest run (2026-12-06, after Phase 13): 773 unit tests and 894 integration tests, all passing (after Phase 12: 773
+Latest run (2026-12-11, after FR-31): 784 unit tests and 898 integration tests, all passing (before FR-31, after the staging fixes: 773 and 896; after Phase 13: 773 and
+894; after Phase 12: 773
 and 890; after Phase 11: 773 and 885; 2026-12-05,
 after Phase 10: 733 and 874; after baseline Phases 8 and 9 and decision D5: 729 and 841; 2026-12-04, after Phases 8 and 9: 715 and 840; 2026-12-02, after Sprint 1–3 phase 7: 699 and 816; after phase 6:
 676 and 779; 2026-11-19: 676 and 719; Phase 1 baseline: 471 and 654).

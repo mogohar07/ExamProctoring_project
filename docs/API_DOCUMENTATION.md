@@ -225,6 +225,7 @@ question has no tests, `Failed` when the service failed. Unanswered questions sc
 | GET | `/incidents/{id}` | *new*. |
 | PUT | `/incidents/{id}/decision` | *new*. `{ decision: Dismissed|Confirmed, note? }`. A dismissed event no longer counts in the integrity score (the warning count does not go back). Audited. |
 | GET | `/exams/{id}/integrity` | *new*. Per attempt: `{ examId, examTitle, warningLimit, attempts: [{ attemptId, studentId, studentName, status, warningCount, events, pendingReview, integrityScore, riskLevel }] }`. Advisory only: never changes grades, never shown to students. |
+| GET | `/exams/{id}/collusion` | *FR-31*. Pairs of attempts whose answers to the same Essay or Code question are unusually similar: `{ examId, examTitle, thresholdPercent, minWords, attempts, flaggedPairs, questions: [{ questionId, position, type, text, answersCompared, pairs: [{ attemptAId, studentAId, studentAName, attemptBId, studentBId, studentBName, similarityPercent }] }] }`, pairs most similar first. Only after a published exam has ended, else `409 exam_not_ended`. Calculated on request (nothing stored). Advisory only: never changes grades, never shown to students. Answers shorter than `minWords` words are not compared. |
 
 ## Notifications (every role)
 
@@ -262,6 +263,7 @@ exam, once per attempt ended at the proctoring warning limit; `examId` and `atte
 *Sprint 3 practice*: `lecture_not_found` (404), `duplicate_lecture` (409), `lecture_limit_reached` (409),
 `lecture_text_insufficient` (422), `practice_exam_not_found` (404), `practice_exam_not_ready` (409),
 `practice_daily_limit` (429).
+*FR-31*: `exam_not_ended` (409: the collusion report before a published exam has ended).
 *Phase 8*: `account_not_active` (409: the Admin reset email needs an Active account), `password_reset_limit` (429),
 `subject_archived` (409), `subject_status_unchanged` (409).
 *Phase 10*: `account_pending_activation` (403), `activation_token_invalid` (400), `activation_token_expired` (400),

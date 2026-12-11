@@ -44,6 +44,7 @@ public static class DependencyInjection
         services.AddScoped<CodeExecution.CodeRunService>();
         services.AddScoped<Ai.StarterCodeService>();
         services.AddScoped<Proctoring.ProctoringService>();
+        services.AddScoped<Proctoring.CollusionService>();
         services.AddScoped<Identity.FaceRegistrationService>();
         services.AddScoped<Identity.IdentityVerificationService>();
         services.AddScoped<Practice.PracticeService>();

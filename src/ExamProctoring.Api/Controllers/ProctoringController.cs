@@ -6,10 +6,11 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace ExamProctoring.Api.Controllers;
 
-// Proctoring. Students (website only): consent, events, heartbeat. Instructors (their exams): incidents and integrity.
+// Proctoring. Students (website only): consent, events, heartbeat. Instructors (their exams): incidents, integrity and
+// collusion.
 [ApiController]
 [Route("api")]
-public sealed class ProctoringController(ProctoringService proctoring) : ControllerBase
+public sealed class ProctoringController(ProctoringService proctoring, CollusionService collusion) : ControllerBase
 {
     [HttpPost("exams/{id}/consent")]
     [Authorize(Policy = AuthorizationPolicies.StudentOnly)]
@@ -89,6 +90,18 @@ public sealed class ProctoringController(ProctoringService proctoring) : Control
     public async Task<IActionResult> Integrity(string id, CancellationToken ct)
     {
         var result = await proctoring.IntegrityAsync(id, ct);
+        return result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error!);
+    }
+
+    // FR-31: pairs of students whose essay or code answers are unusually similar. After the exam has ended; advisory.
+    [HttpGet("exams/{id}/collusion")]
+    [Authorize(Policy = AuthorizationPolicies.InstructorOnly)]
+    [ProducesResponseType<ExamCollusionResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
+    public async Task<IActionResult> Collusion(string id, CancellationToken ct)
+    {
+        var result = await collusion.ReportAsync(id, ct);
         return result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error!);
     }
 }
