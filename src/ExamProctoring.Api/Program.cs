@@ -81,6 +81,11 @@ builder.Services.AddOptions<ExamProctoring.Application.Proctoring.ProctoringOpti
         "Proctoring settings are out of range (HeartbeatGraceSeconds must exceed HeartbeatIntervalSeconds, HighRiskFrom must exceed MediumRiskFrom, weights 0-100).")
     .ValidateOnStart();
 
+// Anti-collusion report thresholds (FR-31).
+builder.Services.AddOptions<ExamProctoring.Application.Proctoring.CollusionOptions>().BindConfiguration(ExamProctoring.Application.Proctoring.CollusionOptions.SectionName)
+    .Validate(options => options.IsValid(), "Collusion settings are out of range (ThresholdPercent 50-100, MinWords 1-500, ShingleSize 1-10).")
+    .ValidateOnStart();
+
 builder.Services.AddOptions<ExamOptions>().BindConfiguration(ExamOptions.SectionName)
     .Validate(options => options.WarningLimit is >= ExamOptions.MinWarningLimit and <= ExamOptions.MaxWarningLimit,
         $"Exams:WarningLimit must be between {ExamOptions.MinWarningLimit} and {ExamOptions.MaxWarningLimit}.")

@@ -54,3 +54,13 @@ public sealed record AttemptIntegrity(
 
 // GET /api/exams/{id}/integrity. Advisory: never changes grades, never shown to students.
 public sealed record ExamIntegrityResponse(Guid ExamId, string ExamTitle, int WarningLimit, IReadOnlyList<AttemptIntegrity> Attempts);
+
+// GET /api/exams/{id}/collusion (FR-31, FR-12): pairs of attempts whose answers to the same essay or code question are
+// unusually similar. Instructor of the exam only, after the exam has ended. Advisory: it never changes a grade.
+public sealed record CollusionPair(
+    Guid AttemptAId, Guid StudentAId, string StudentAName, Guid AttemptBId, Guid StudentBId, string StudentBName, int SimilarityPercent);
+
+public sealed record CollusionQuestion(Guid QuestionId, int Position, string Type, string Text, int AnswersCompared, IReadOnlyList<CollusionPair> Pairs);
+
+public sealed record ExamCollusionResponse(
+    Guid ExamId, string ExamTitle, int ThresholdPercent, int MinWords, int Attempts, int FlaggedPairs, IReadOnlyList<CollusionQuestion> Questions);

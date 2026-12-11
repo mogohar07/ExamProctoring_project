@@ -52,6 +52,9 @@ public static class ErrorCodes
     public const string BackNavigationDisabled = "back_navigation_disabled";
     public const string AttemptNotSubmitted = "attempt_not_submitted";
     public const string ResultsNotReady = "results_not_ready";
+
+    // FR-31: the collusion report is asked for before the published exam has ended.
+    public const string ExamNotEnded = "exam_not_ended";
     public const string ResultNotAvailable = "result_not_available";
     public const string CodeExecutionUnavailable = "code_execution_unavailable";
     public const string AiNotConfigured = "ai_not_configured";
