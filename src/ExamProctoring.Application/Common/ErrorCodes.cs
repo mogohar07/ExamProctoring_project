@@ -55,6 +55,12 @@ public static class ErrorCodes
 
     // FR-31: the collusion report is asked for before the published exam has ended.
     public const string ExamNotEnded = "exam_not_ended";
+
+    // Students join courses and groups only through the Admin (course creation with Excel, enrollment); instructors read.
+    public const string StudentsManagedByAdmin = "students_managed_by_admin";
+
+    // The student has no Academic ID card photo on file (POST /api/me/identity-card/use-existing).
+    public const string IdentityCardNotFound = "identity_card_not_found";
     public const string ResultNotAvailable = "result_not_available";
     public const string CodeExecutionUnavailable = "code_execution_unavailable";
     public const string AiNotConfigured = "ai_not_configured";

@@ -9,8 +9,14 @@ namespace ExamProctoring.Application.Attempts;
 
 // The exams a student may see: Published exams assigned to them (directly, through a group or a subject, or open to all).
 // Drafts and cancelled exams are never shown. Correct answers are never part of these responses.
-public sealed class StudentExamService(IAppDbContext db, ExamAssignmentService assignments, IClock clock, ICurrentUser currentUser)
+public sealed class StudentExamService(
+    IAppDbContext db, ExamAssignmentService assignments, Identity.IFaceVerificationService faces, IClock clock, ICurrentUser currentUser)
 {
+    // Whether the student must pass the face check before starting the exam: every exam once face verification is on
+    // (FaceVerification:Provider=AiService), and an exam the instructor marked. While it is off, no exam can require it
+    // (publishing such an exam is refused), so exams still start.
+    public bool RequiresIdentityCheck(Domain.Exams.Exam exam) => exam.RequireIdentityVerification || faces.IsEnabled;
+
     public const int DefaultPageSize = 20;
     public const int MaxPageSize = 100;
 
@@ -48,7 +54,7 @@ public sealed class StudentExamService(IAppDbContext db, ExamAssignmentService a
         var now = clock.UtcNow;
         var item = (await DescribeAsync([exam], me, now, ct))[0];
         var consented = await db.ProctoringConsents.AnyAsync(c => c.ExamId == id && c.StudentId == me, ct);
-        var verifiedUntil = exam.RequireIdentityVerification
+        var verifiedUntil = RequiresIdentityCheck(exam)
             ? await db.IdentityVerifications.Where(v => v.ExamId == id && v.StudentId == me && v.Verified && v.ExpiresAt > now).MaxAsync(v => v.ExpiresAt, ct)
             : null;
         return Result<StudentExamResponse>.Success(item with
@@ -108,7 +114,7 @@ public sealed class StudentExamService(IAppDbContext db, ExamAssignmentService a
                 attempt is not null && attempt.Status != AttemptStatus.InProgress && attempt.GradingStatus == GradingStatus.Graded
                     && e.ResultsPublishedAt is not null)
             {
-                RequiresIdentityVerification = e.RequireIdentityVerification,
+                RequiresIdentityVerification = RequiresIdentityCheck(e),
             };
         }).ToList();
     }

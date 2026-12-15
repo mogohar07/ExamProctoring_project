@@ -46,7 +46,7 @@ public sealed class AttemptService(
             return Failure(new AppError(ErrorCodes.ExamNotAvailable,
                 now < exam.StartsAt ? "The exam has not started yet." : "The exam has ended."));
         // Sprint 2: a passed, unexpired identity check is required to start (not to resume an attempt already started).
-        if (exam.RequireIdentityVerification && !await identityVerification.HasValidVerificationAsync(id, me, now, ct))
+        if (studentExams.RequiresIdentityCheck(exam) && !await identityVerification.HasValidVerificationAsync(id, me, now, ct))
             return Failure(new AppError(ErrorCodes.IdentityVerificationRequired,
                 "Identity verification is required before starting this exam (POST /api/exams/{id}/identity-verification)."));
 

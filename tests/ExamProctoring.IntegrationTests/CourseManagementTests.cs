@@ -207,8 +207,13 @@ public sealed class CourseManagementTests(ApiFactory factory)
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Put, $"/api/admin/groups/{groupId}", admin, new { name = "Section B2", subjectId = id })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/admin/groups/{groupId}/instructors", admin, new { userIds = new[] { instructor.Id } })).StatusCode);
         var instructorToken = (await _api.LoginAsync(instructor)).AccessToken;
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/groups/{groupId}/students", instructorToken, new { userIds = new[] { second.Id } })).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(HttpMethod.Delete, $"/api/groups/{groupId}/students/{second.Id}", instructorToken)).StatusCode);
+        // Instructors cannot add or remove students (only the Admin enrolls them).
+        var instructorAdd = await SendAsync(HttpMethod.Post, $"/api/groups/{groupId}/students", instructorToken, new { userIds = new[] { second.Id } });
+        Assert.Equal(HttpStatusCode.Forbidden, instructorAdd.StatusCode);
+        Assert.Equal("students_managed_by_admin", (await JsonAsync(instructorAdd)).RootElement.GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Delete, $"/api/groups/{groupId}/students/{second.Id}", instructorToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/admin/groups/{groupId}/students", admin, new { userIds = new[] { second.Id } })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(HttpMethod.Delete, $"/api/admin/groups/{groupId}/students/{second.Id}", admin)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(HttpMethod.Delete, $"/api/admin/groups/{groupId}", admin)).StatusCode);
 
         var groupEntries = await AuditEntriesForAsync("group", groupId);
@@ -216,7 +221,7 @@ public sealed class CourseManagementTests(ApiFactory factory)
             [AuditActions.CreateGroup, AuditActions.UpdateGroup, AuditActions.AddGroupMember, AuditActions.AddGroupMember,
              AuditActions.RemoveGroupMember, AuditActions.DeleteGroup],
             groupEntries.Select(e => e.Action).ToArray());
-        Assert.Equal(instructor.Id, groupEntries.Single(e => e.Action == AuditActions.RemoveGroupMember).ActorId);
+        Assert.Equal(adminId, groupEntries.Single(e => e.Action == AuditActions.RemoveGroupMember).ActorId);
         Assert.Equal("students=0", groupEntries.Single(e => e.Action == AuditActions.DeleteGroup).Details);
 
         // Deleting the course records how many links went with it.

@@ -200,7 +200,7 @@ public sealed class ExamAccessModeTests(ApiFactory factory)
         var groupId = (await JsonAsync(group)).RootElement.GetProperty("id").GetGuid();
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/admin/groups/{groupId}/instructors", admin, new { userIds = new[] { instructorId } })).StatusCode);
         var member = await _api.CreateUserAsync(RoleNames.Student);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/groups/{groupId}/students", instructorToken, new { userIds = new[] { member.Id } })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/admin/groups/{groupId}/students", admin, new { userIds = new[] { member.Id } })).StatusCode);
         return (groupId, member);
     }
 
@@ -208,7 +208,8 @@ public sealed class ExamAccessModeTests(ApiFactory factory)
     private async Task<ApplicationUser> StudentInScopeAsync(Guid groupId, string instructorToken)
     {
         var student = await _api.CreateUserAsync(RoleNames.Student);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/groups/{groupId}/students", instructorToken, new { userIds = new[] { student.Id } })).StatusCode);
+        var admin = (await _api.AdminLoginAsync()).AccessToken;
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/admin/groups/{groupId}/students", admin, new { userIds = new[] { student.Id } })).StatusCode);
         return student;
     }
 

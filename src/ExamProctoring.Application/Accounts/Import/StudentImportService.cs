@@ -72,7 +72,37 @@ public sealed class StudentImportService(
             return Result<StudentImportResponse>.Failure(error);
         if (file.Rows.Count == 0)
             return Result<StudentImportResponse>.Failure(FileError("The file has no student rows."));
+        return await ImportFileAsync(file, newSubject: null, ct);
+    }
 
+    // POST /api/admin/subjects/with-students: creates a course and enrolls the students of its Excel sheet in one
+    // transaction. The course is saved only when the whole file is valid; otherwise nothing is written (no empty course,
+    // no partial enrollment). Existing students are enrolled, new ones get an account (the same rules as the import).
+    public async Task<Result<StudentImportResponse>> CreateCourseWithStudentsAsync(Subject newSubject, UploadedFile? excel, CancellationToken ct)
+    {
+        var file = await ReadAsync(new StudentImportRequest(excel, null, null), ct, newSubject);
+        if (file.Error is { } error)
+            return Result<StudentImportResponse>.Failure(error);
+        if (file.Rows.Count == 0)
+            return Result<StudentImportResponse>.Failure(FileError("The file has no student rows."));
+        return await ImportFileAsync(file, newSubject, ct);
+    }
+
+    // Preview for a course that is not created yet: the same checks as the import, nothing is written.
+    public async Task<Result<StudentImportPreviewResponse>> PreviewNewCourseAsync(Subject newSubject, UploadedFile? excel, CancellationToken ct)
+    {
+        var file = await ReadAsync(new StudentImportRequest(excel, null, null), ct, newSubject);
+        if (file.Error is { } error)
+            return Result<StudentImportPreviewResponse>.Failure(error);
+        var rows = await AnalyzeAsync(file, ct);
+        var valid = rows.Count(r => r.Status == StudentImportRow.Valid);
+        return Result<StudentImportPreviewResponse>.Success(new StudentImportPreviewResponse(
+            rows.Count, valid, rows.Count - valid, rows.Count > 0 && valid == rows.Count, file.Enrollment,
+            Summarize(rows), provisioner.InitialPasswordName, null, rows));
+    }
+
+    private async Task<Result<StudentImportResponse>> ImportFileAsync(ImportFile file, Subject? newSubject, CancellationToken ct)
+    {
         var subject = file.Subject!;
         var now = clock.UtcNow;
         var batch = new StudentImportBatch
@@ -91,6 +121,14 @@ public sealed class StudentImportService(
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         try
         {
+            if (newSubject is not null)
+            {
+                // A new course: saved inside this transaction, so it disappears with everything else if the file is refused.
+                db.Subjects.Add(newSubject);
+                await audit.WriteAsync(AuditActions.CreateSubject, "subject", newSubject.Id.ToString(), "source=course_with_students", ct);
+                await db.SaveChangesAsync(ct);
+            }
+
             // One import per course at a time: the second waits here and then sees the first one's accounts.
             var locked = await db.Subjects.Where(s => s.Id == subject.Id && s.Status == SubjectStatus.Active)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.UpdatedAt, now), ct);
@@ -178,6 +216,9 @@ public sealed class StudentImportService(
         catch (Exception ex) when (ex is StudentImportRaceException or DbUpdateException)
         {
             await transaction.RollbackAsync(CancellationToken.None);
+            if (newSubject is not null && await db.Subjects.AsNoTracking().AnyAsync(s => s.Id != newSubject.Id
+                    && (s.Name == newSubject.Name || (newSubject.Code != null && s.Code == newSubject.Code)), CancellationToken.None))
+                return Result<StudentImportResponse>.Failure(new AppError(ErrorCodes.DuplicateSubject, "A subject with this name or code already exists."));
             logger.LogWarning("A student import into course {SubjectId} collided with another change ({Error}); nothing was imported.",
                 subject.Id, ex.GetType().Name);
             return Result<StudentImportResponse>.Failure(new AppError(ErrorCodes.StudentImportConflict,
@@ -245,15 +286,19 @@ public sealed class StudentImportService(
     }
 
     // Checks the settings, the course, the group and the file, and reads the rows. Never writes.
-    private async Task<ImportFile> ReadAsync(StudentImportRequest request, CancellationToken ct)
+    private async Task<ImportFile> ReadAsync(StudentImportRequest request, CancellationToken ct, Subject? newSubject = null)
     {
         if (provisioner.ConfigurationError() is { } notConfigured)
             return ImportFile.Failed(notConfigured);
 
         var errors = new Dictionary<string, string[]>();
-        Subject? subject = null;
+        Subject? subject = newSubject;
         StudyGroup? group = null;
-        if (string.IsNullOrWhiteSpace(request.SubjectId))
+        if (newSubject is not null)
+        {
+            // A course created with this file: it does not exist yet, so there is nothing to look up.
+        }
+        else if (string.IsNullOrWhiteSpace(request.SubjectId))
             errors["subjectId"] = ["Choose the course to import the students into."];
         else if (!Guid.TryParse(request.SubjectId, out var subjectId)
                  || (subject = await db.Subjects.AsNoTracking().SingleOrDefaultAsync(s => s.Id == subjectId, ct)) is null)

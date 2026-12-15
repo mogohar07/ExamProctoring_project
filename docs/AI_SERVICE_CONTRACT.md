@@ -72,6 +72,11 @@ Response `200`:
 ```
 
 - `accepted` = exactly one face **and** quality ≥ quality threshold **and** `liveness.isLive`.
+- *Dec 2026*: the reference can also come from a photo of the student's **Academic ID card**. Then the Backend sends
+  `"checks": ["face", "quality"]` (no `"liveness"`: a printed card photo is never live), and `accepted` = exactly one
+  face **and** quality ≥ threshold; `liveness` may be `null`. The service must honour `checks` and not report
+  `spoof_suspected` for a card when liveness was not asked for. The card face is usually small: `face_too_small` should
+  use a threshold that a clear phone photo of a card passes.
 - `problems` (zero or more): `no_face`, `multiple_faces`, `face_too_small`, `low_quality`, `spoof_suspected`.
 - When `faceCount` is 0, `face` and `liveness` may be `null`.
 

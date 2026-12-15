@@ -113,6 +113,37 @@ public sealed class AcademicService(
         return await GetSubjectAsync(subject.Id.ToString(), ct);
     }
 
+    // A new, checked and unique subject that is not saved yet: the course-with-students creation saves it in the same
+    // transaction as the student import, so a refused file never leaves an empty course behind.
+    public async Task<Result<Subject>> PrepareNewSubjectAsync(SubjectRequest request, CancellationToken ct)
+    {
+        if (await Invalid(subjectValidator, request, ct) is { } invalid)
+            return Result<Subject>.Failure(invalid);
+
+        var now = clock.UtcNow;
+        var subject = new Subject
+        {
+            Id = Guid.NewGuid(),
+            Name = request.Name!.Trim(),
+            Code = Blank(request.Code),
+            Description = Blank(request.Description),
+            AcademicYear = Blank(request.AcademicYear),
+            Semester = Blank(request.Semester),
+            Status = SubjectStatus.Active,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+        return await DuplicateSubjectAsync(subject.Name, subject.Code, null, ct)
+            ? Result<Subject>.Failure(DuplicateSubject())
+            : Result<Subject>.Success(subject);
+    }
+
+    // Whether a unique index refused the subject because another one with its name or code was saved meanwhile.
+    public Task<bool> SubjectNameOrCodeTakenAsync(Subject subject) =>
+        DuplicateSubjectAsync(subject.Name, subject.Code, subject.Id, CancellationToken.None);
+
+    public static AppError DuplicateSubjectError() => DuplicateSubject();
+
     public async Task<Result<SubjectDetailResponse>> UpdateSubjectAsync(string subjectId, SubjectRequest request, CancellationToken ct)
     {
         if (await Invalid(subjectValidator, request, ct) is { } invalid)

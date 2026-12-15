@@ -76,12 +76,13 @@ public sealed class IdentityDocumentValidationTests
     }
 
     [Fact]
-    public void CollegeNumber_WithoutPhoto_AndPhoto_WithoutNumber_AreRejected()
+    public void CollegeNumber_WithoutPhoto_IsRejected_ButPhoto_WithoutNumber_IsAccepted()
     {
         var errors = _validator.Validate(Request(nationalNumber: "29801011234567", collegeNumber: "CS-1")).Errors;
         Assert.Contains(errors, e => e.PropertyName == "CollegeIdImage");
+        // The form keeps only the card photo; the card is recorded under the student's Academic ID.
         errors = _validator.Validate(Request(nationalNumber: "29801011234567", collegeImage: Photo(TestImages.Png()))).Errors;
-        Assert.Contains(errors, e => e.PropertyName == "CollegeStudentId");
+        Assert.Empty(errors);
     }
 
     [Fact]

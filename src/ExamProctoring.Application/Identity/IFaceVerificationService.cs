@@ -11,8 +11,9 @@ public interface IFaceVerificationService
     // "Disabled" or "AiService".
     string Provider { get; }
 
-    // Registration check: exactly one live face of usable quality.
-    Task<FaceAnalysis> AnalyzeAsync(FaceImage image, CancellationToken ct);
+    // Registration check: exactly one live face of usable quality. fromDocument: the photo is of an identity card (the
+    // student's Academic ID card), so it is checked for one usable face only; a printed card photo is never "live".
+    Task<FaceAnalysis> AnalyzeAsync(FaceImage image, CancellationToken ct, bool fromDocument = false);
 
     // Pre-exam check: the probe (a live photo) shows the same person as the reference, and is live.
     Task<FaceComparison> VerifyAsync(FaceImage reference, FaceImage probe, CancellationToken ct);

@@ -28,7 +28,19 @@ public sealed record AdminDashboardResponse(
     int Subjects,
     int Groups,
     int PendingIncidents,
-    DateTimeOffset ServerNow);
+    DateTimeOffset ServerNow)
+{
+    // Excel imports of students into courses (one per successful import), all time and in the last 30 days.
+    public int StudentImports { get; init; }
+
+    public int StudentImportsLast30Days { get; init; }
+
+    // The latest administrative actions from the audit log, newest first (at most RecentActivityCount).
+    public IReadOnlyList<AdminActivity> RecentActivity { get; init; } = [];
+}
+
+// One audit-log entry for the admin home screen. Details are never returned (they are for the audit log only).
+public sealed record AdminActivity(long Id, string Action, string TargetType, string? TargetId, Guid? ActorId, string? ActorName, DateTimeOffset OccurredAt);
 
 public sealed record InstructorDashboardResponse(
     ExamStatusCounts Exams,
@@ -68,6 +80,8 @@ public sealed class DashboardService(
 {
     public const int NextExamsCount = 5;
 
+    public const int RecentActivityCount = 10;
+
     // GET /api/admin/dashboard
     public async Task<AdminDashboardResponse> AdminAsync(CancellationToken ct)
     {
@@ -85,6 +99,14 @@ public sealed class DashboardService(
             return new RoleCount(role, active + deactivated + pending, active, deactivated, pending);
         }).ToList();
 
+        var recent = await (from a in db.AuditLog
+                            join u in db.Users on a.ActorId equals (Guid?)u.Id into actors
+                            from actor in actors.DefaultIfEmpty()
+                            orderby a.OccurredAt descending, a.Id descending
+                            select new AdminActivity(a.Id, a.Action, a.TargetType, a.TargetId, a.ActorId, actor == null ? null : actor.FullName, a.OccurredAt))
+            .Take(RecentActivityCount).ToListAsync(ct);
+        var since = now.AddDays(-30);
+
         return new AdminDashboardResponse(
             roles,
             await CountExamsAsync(db.Exams, now, ct),
@@ -93,7 +115,12 @@ public sealed class DashboardService(
             await db.Subjects.CountAsync(ct),
             await db.Groups.CountAsync(ct),
             await db.ProctoringEvents.CountAsync(e => e.Decision == IncidentDecision.Pending, ct),
-            now);
+            now)
+        {
+            StudentImports = await db.StudentImportBatches.CountAsync(ct),
+            StudentImportsLast30Days = await db.StudentImportBatches.CountAsync(b => b.CreatedAt >= since, ct),
+            RecentActivity = recent,
+        };
     }
 
     // GET /api/instructor/dashboard

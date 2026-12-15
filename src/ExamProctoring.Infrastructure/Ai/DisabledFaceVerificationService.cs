@@ -10,7 +10,7 @@ public sealed class DisabledFaceVerificationService : IFaceVerificationService
 
     public string Provider => "Disabled";
 
-    public Task<FaceAnalysis> AnalyzeAsync(FaceImage image, CancellationToken ct) =>
+    public Task<FaceAnalysis> AnalyzeAsync(FaceImage image, CancellationToken ct, bool fromDocument = false) =>
         throw new FaceServiceUnavailableException("Face verification is not configured.");
 
     public Task<FaceComparison> VerifyAsync(FaceImage reference, FaceImage probe, CancellationToken ct) =>

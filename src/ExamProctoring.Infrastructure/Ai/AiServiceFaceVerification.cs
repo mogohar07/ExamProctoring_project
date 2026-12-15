@@ -30,14 +30,14 @@ public sealed partial class AiServiceFaceVerification(HttpClient http, IOptions<
 
     public string Provider => "AiService";
 
-    public async Task<FaceAnalysis> AnalyzeAsync(FaceImage image, CancellationToken ct)
+    public async Task<FaceAnalysis> AnalyzeAsync(FaceImage image, CancellationToken ct, bool fromDocument = false)
     {
         var requestId = Guid.NewGuid().ToString();
         var response = await PostAsync<AnalyzeResponse>("v1/faces/analyze", new
         {
             requestId,
             image = Image(image),
-            checks = new[] { "face", "quality", "liveness" },
+            checks = fromDocument ? new[] { "face", "quality" } : new[] { "face", "quality", "liveness" },
         }, requestId, ct);
 
         var problems = Problems(response.Problems);
@@ -47,7 +47,7 @@ public sealed partial class AiServiceFaceVerification(HttpClient http, IOptions<
         var quality = response.Face?.QualityScore;
         if (quality is not null and (< 0 or > 1))
             throw Invalid("analyze: qualityScore out of range");
-        if (accepted && (faceCount != 1 || problems.Count > 0 || liveness is not { IsLive: true }))
+        if (accepted && (faceCount != 1 || problems.Count > 0 || (!fromDocument && liveness is not { IsLive: true })))
             throw Invalid("analyze: accepted disagrees with faceCount, problems or liveness");
 
         return new FaceAnalysis(accepted, faceCount, problems, quality, liveness?.Score, liveness?.Threshold, liveness?.Model);

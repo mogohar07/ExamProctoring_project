@@ -52,15 +52,13 @@ public sealed class CreateStudentRequestValidator : AbstractValidator<CreateStud
         // The National ID photo is optional; when sent it must be a valid image.
         Image(r => r.NationalIdImage, nameof(CreateStudentRequest.NationalIdImage));
 
-        // The college ID is optional, but its number and photo go together.
+        // The college ID is optional. A number needs its photo; a photo alone is recorded under the Academic ID.
         RuleFor(r => r.CollegeStudentId)
             .Must(n => n is null || n.Trim().Length <= CreateStudentRequest.IdNumberMaxLength)
                 .WithMessage($"The number must be at most {CreateStudentRequest.IdNumberMaxLength} characters.")
             .Must(n => n is null || !n.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
                 .WithMessage("The number contains invalid characters.");
-        RuleFor(r => r.CollegeStudentId)
-            .Must(n => !string.IsNullOrWhiteSpace(n)).When(r => r.CollegeIdImage is not null)
-            .WithMessage("The college student ID is required with its photo.");
+        // The college ID photo may come alone: the card then gets the student's Academic ID as its number.
         RuleFor(r => r.CollegeIdImage)
             .Must(i => i is not null).When(r => !string.IsNullOrWhiteSpace(r.CollegeStudentId))
             .WithMessage("The college ID photo is required with its number.");
