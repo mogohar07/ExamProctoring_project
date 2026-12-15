@@ -50,6 +50,41 @@ public sealed class FaceController(FaceRegistrationService registrations, Identi
         return result.IsSuccess ? StatusCode(StatusCodes.Status201Created, result.Value) : this.ToProblem(result.Error!);
     }
 
+    // First-time identity registration from the student's Academic ID card photo (multipart "photo"): the card is stored
+    // and its face becomes the reference for the pre-exam check. 409 face_already_registered when a reference exists.
+    [HttpPost("me/identity-card")]
+    [EnableRateLimiting(RateLimitPolicies.FaceCheck)]
+    [DisableFormValueBinding]
+    [RequestSizeLimit(PhotoFormMaxBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = PhotoFormMaxBytes, MemoryBufferThreshold = (int)PhotoFormMaxBytes)]
+    [ProducesResponseType<FaceRegistrationResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status422UnprocessableEntity, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable, "application/problem+json")]
+    public async Task<IActionResult> RegisterIdentityCard(CancellationToken ct)
+    {
+        var (photo, problem) = await FacePhotoForm.ReadAsync(this, ct);
+        if (problem is not null)
+            return problem;
+        var result = await registrations.RegisterMyIdentityCardAsync(photo, ct);
+        return result.IsSuccess ? StatusCode(StatusCodes.Status201Created, result.Value) : this.ToProblem(result.Error!);
+    }
+
+    // The Admin already uploaded the card: use it as the reference, with no new upload. 404 identity_card_not_found.
+    [HttpPost("me/identity-card/use-existing")]
+    [EnableRateLimiting(RateLimitPolicies.FaceCheck)]
+    [ProducesResponseType<FaceRegistrationResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status422UnprocessableEntity, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable, "application/problem+json")]
+    public async Task<IActionResult> UseExistingIdentityCard(CancellationToken ct)
+    {
+        var result = await registrations.RegisterFromStoredIdentityCardAsync(ct);
+        return result.IsSuccess ? StatusCode(StatusCodes.Status201Created, result.Value) : this.ToProblem(result.Error!);
+    }
+
     // The pre-exam check. 200 with verified false (and the problems) is a normal outcome; the student may try again.
     [HttpPost("exams/{id}/identity-verification")]
     [RequireWebExamClient]

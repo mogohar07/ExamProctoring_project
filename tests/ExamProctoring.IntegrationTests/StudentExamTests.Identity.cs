@@ -114,8 +114,17 @@ public sealed partial class StudentExamTests
             Assert.Equal(HttpStatusCode.Created, (await PhotoAsync("/api/me/face", token, TestImages.Face())).StatusCode);
             var verify = $"/api/exams/{exam.Id}/identity-verification";
 
+            // With face verification on, every exam requires the check, even one the instructor did not mark.
+            var plainItem = (await JsonAsync(await SendAsync(HttpMethod.Get, $"/api/student/exams/{plain.Id}", token))).RootElement;
+            Assert.True(plainItem.GetProperty("requiresIdentityVerification").GetBoolean());
+            using (await AssertProblemAsync(await StartAsync(plain.Id, token), HttpStatusCode.Conflict, ErrorCodes.IdentityVerificationRequired)) { }
+            // With it off, an unmarked exam needs no check and starts as before.
+            factory.Faces.Enabled = false;
             using (await AssertProblemAsync(await PhotoAsync($"/api/exams/{plain.Id}/identity-verification", token, TestImages.Face()),
                 HttpStatusCode.Conflict, ErrorCodes.IdentityVerificationNotRequired)) { }
+            plainItem = (await JsonAsync(await SendAsync(HttpMethod.Get, $"/api/student/exams/{plain.Id}", token))).RootElement;
+            Assert.False(plainItem.GetProperty("requiresIdentityVerification").GetBoolean());
+            factory.Faces.Enabled = true;
             using (await AssertProblemAsync(await PhotoAsync($"/api/exams/{Guid.NewGuid()}/identity-verification", token, TestImages.Face()),
                 HttpStatusCode.NotFound, ErrorCodes.ExamNotFound)) { }
 
@@ -137,6 +146,119 @@ public sealed partial class StudentExamTests
         {
             factory.Faces.Enabled = false;
         }
+    }
+
+    [Fact]
+    public async Task IdentityCard_IsTheReference_UploadedOnce_OrTakenFromTheAdminsUpload()
+    {
+        factory.Faces.Enabled = true;
+        try
+        {
+            var student = await _api.CreateUserAsync(RoleNames.Student);
+            var instructor = await _api.CreateUserAsync(RoleNames.Instructor);
+            var exam = NewOpenExam(instructor.Id);
+            await SaveAsync(exam, student.Id, [McqQuestion(exam.Id, 1, 1, correct: [true, false])]);
+            var token = (await WebLoginAsync(student)).AccessToken;
+
+            var status = (await JsonAsync(await SendAsync(HttpMethod.Get, "/api/me/face", token))).RootElement;
+            Assert.False(status.GetProperty("registered").GetBoolean());
+            Assert.False(status.GetProperty("identityCardOnFile").GetBoolean());
+            using (await AssertProblemAsync(await SendAsync(HttpMethod.Post, "/api/me/identity-card/use-existing", token),
+                HttpStatusCode.NotFound, ErrorCodes.IdentityCardNotFound)) { }
+
+            // A card with no usable face is refused and nothing is stored.
+            using (await AssertProblemAsync(await PhotoAsync("/api/me/identity-card", token, TestImages.Face("NOFACE")),
+                HttpStatusCode.UnprocessableEntity, ErrorCodes.FaceNotAccepted)) { }
+            Assert.False((await JsonAsync(await SendAsync(HttpMethod.Get, "/api/me/face", token))).RootElement.GetProperty("identityCardOnFile").GetBoolean());
+
+            // The card is checked without liveness (a printed photo), stored as the College ID and becomes the reference.
+            var card = TestImages.Face("CARD");
+            Assert.Equal(HttpStatusCode.Created, (await PhotoAsync("/api/me/identity-card", token, card)).StatusCode);
+            Assert.True(factory.Faces.LastAnalyzeFromDocument);
+            status = (await JsonAsync(await SendAsync(HttpMethod.Get, "/api/me/face", token))).RootElement;
+            Assert.True(status.GetProperty("registered").GetBoolean());
+            Assert.True(status.GetProperty("identityCardOnFile").GetBoolean());
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                Assert.Equal(1, await db.IdentityDocuments.CountAsync(d => d.UserId == student.Id && d.Kind == IdentityDocumentKind.CollegeId, Ct));
+            }
+
+            // No second upload.
+            using (await AssertProblemAsync(await PhotoAsync("/api/me/identity-card", token, card), HttpStatusCode.Conflict, ErrorCodes.FaceAlreadyRegistered)) { }
+
+            // The live photo is compared with the card.
+            factory.Faces.ReferencesReceived.Clear();
+            var verify = (await JsonAsync(await PhotoAsync($"/api/exams/{exam.Id}/identity-verification", token, TestImages.Face()))).RootElement;
+            Assert.True(verify.GetProperty("verified").GetBoolean());
+            Assert.Equal(card, Assert.Single(factory.Faces.ReferencesReceived));
+            Assert.Equal(HttpStatusCode.OK, (await StartAsync(exam.Id, token)).StatusCode);
+
+            // A student whose card the Admin uploaded at creation uses it with no new upload.
+            var admin = (await _api.AdminLoginAsync()).AccessToken;
+            var createdId = await CreateStudentWithCardAsync(admin, TestImages.Face("ADMINCARD"));
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                Assert.Equal(1, await db.IdentityDocuments.CountAsync(d => d.UserId == Guid.Parse(createdId) && d.Kind == IdentityDocumentKind.CollegeId, Ct));
+            }
+
+            var other = await _api.CreateUserAsync(RoleNames.Student);
+            await UploadCollegeCardAsync(admin, other.Id, TestImages.Face("ADMINCARD"));
+            var otherToken = (await WebLoginAsync(other)).AccessToken;
+            status = (await JsonAsync(await SendAsync(HttpMethod.Get, "/api/me/face", otherToken))).RootElement;
+            Assert.False(status.GetProperty("registered").GetBoolean());
+            Assert.True(status.GetProperty("identityCardOnFile").GetBoolean());
+            Assert.Equal(HttpStatusCode.Created, (await SendAsync(HttpMethod.Post, "/api/me/identity-card/use-existing", otherToken)).StatusCode);
+            Assert.True((await JsonAsync(await SendAsync(HttpMethod.Get, "/api/me/face", otherToken))).RootElement.GetProperty("registered").GetBoolean());
+            using (await AssertProblemAsync(await SendAsync(HttpMethod.Post, "/api/me/identity-card/use-existing", otherToken),
+                HttpStatusCode.Conflict, ErrorCodes.FaceAlreadyRegistered)) { }
+
+            // With the service off nothing is registered.
+            factory.Faces.Enabled = false;
+            var third = (await WebLoginAsync(await _api.CreateUserAsync(RoleNames.Student))).AccessToken;
+            using (await AssertProblemAsync(await PhotoAsync("/api/me/identity-card", third, card), HttpStatusCode.ServiceUnavailable, ErrorCodes.AiNotConfigured)) { }
+        }
+        finally
+        {
+            factory.Faces.Enabled = false;
+        }
+    }
+
+    private async Task UploadCollegeCardAsync(string adminToken, Guid studentId, byte[] cardPhoto)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        var form = new MultipartFormDataContent
+        {
+            { new StringContent("CollegeId"), "kind" },
+            { new StringContent("C-100"), "number" },
+        };
+        var file = new ByteArrayContent(cardPhoto);
+        file.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        form.Add(file, "image", "card.jpg");
+        var response = await client.PostAsync($"/api/admin/accounts/{studentId}/identity-documents", form, Ct);
+        Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    // POST /api/admin/students with only the College ID card photo (no card number): the card is kept under the Academic ID.
+    private async Task<string> CreateStudentWithCardAsync(string adminToken, byte[] cardPhoto)
+    {
+        var academicId = StudentIdentities.NewAcademicId();
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        var form = new MultipartFormDataContent
+        {
+            { new StringContent("Card Student"), "fullName" },
+            { new StringContent(academicId), "academicId" },
+            { new StringContent(StudentIdentities.NewNationalId()), "nationalIdNumber" },
+        };
+        var file = new ByteArrayContent(cardPhoto);
+        file.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        form.Add(file, "collegeIdImage", "card.jpg");
+        var response = await client.PostAsync("/api/admin/students", form, Ct);
+        Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync(Ct));
+        return (await JsonAsync(response)).RootElement.GetProperty("id").GetString()!;
     }
 
     private Task<HttpResponseMessage> PhotoAsync(string path, string token, byte[] photo, bool web = true)

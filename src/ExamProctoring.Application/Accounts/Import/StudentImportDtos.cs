@@ -78,3 +78,6 @@ public sealed record StudentImportBatchSummary(
 public sealed record StudentImportBatchDetail(StudentImportBatchSummary Batch, IReadOnlyList<StudentImportRowResultResponse> Rows);
 
 public sealed record StudentImportRowResultResponse(int RowNumber, string AcademicId, string FullName, string Outcome, Guid? StudentId, string? Reason);
+
+// POST /api/admin/subjects/with-students: the new course and the import that enrolled its students.
+public sealed record CourseWithStudentsResponse(Academics.SubjectDetailResponse Subject, StudentImportResponse Import);

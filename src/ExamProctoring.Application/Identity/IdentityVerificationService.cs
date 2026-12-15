@@ -32,7 +32,7 @@ public sealed class IdentityVerificationService(
         var me = currentUser.UserId;
         if (!Guid.TryParse(examId, out var id) || await studentExams.Visible(me).AsNoTracking().SingleOrDefaultAsync(e => e.Id == id, ct) is not { } exam)
             return Failure(new AppError(ErrorCodes.ExamNotFound, "The exam was not found."));
-        if (!exam.RequireIdentityVerification)
+        if (!studentExams.RequiresIdentityCheck(exam))
             return Failure(new AppError(ErrorCodes.IdentityVerificationNotRequired, "This exam does not require identity verification."));
 
         var now = clock.UtcNow;
@@ -52,7 +52,7 @@ public sealed class IdentityVerificationService(
 
         var registration = await db.FaceRegistrations.AsNoTracking().SingleOrDefaultAsync(f => f.UserId == me, ct);
         if (registration is null)
-            return Failure(new AppError(ErrorCodes.FaceNotRegistered, "Register your face first (POST /api/me/face)."));
+            return Failure(new AppError(ErrorCodes.FaceNotRegistered, "Register your identity first: upload your Academic ID card (POST /api/me/identity-card)."));
 
         var since = now.AddHours(-1);
         if (await db.IdentityVerifications.CountAsync(v => v.StudentId == me && v.ExamId == id && v.CheckedAt > since, ct) >= options.Value.MaxChecksPerHour)

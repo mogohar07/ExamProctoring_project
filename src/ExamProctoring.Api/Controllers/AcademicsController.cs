@@ -127,16 +127,16 @@ public sealed class InstructorAcademicsController(AcademicService academics) : C
     [HttpGet("groups/{id}")]
     public async Task<IActionResult> GetGroup(string id, CancellationToken ct) => Respond(await academics.GetGroupAsync(id, ct));
 
+    // Students are enrolled only by the Admin (course creation with its Excel sheet, or the Admin's course and group
+    // pages). Instructors see their courses' students but cannot add or remove any: 403 students_managed_by_admin.
     [HttpPost("groups/{id}/students")]
-    public async Task<IActionResult> AddGroupStudents(string id, MembersRequest request, CancellationToken ct) =>
-        Respond(await academics.AddGroupStudentsAsync(id, request, ct));
+    public IActionResult AddGroupStudents(string id) => this.ToProblem(StudentsManagedByAdmin());
 
     [HttpDelete("groups/{id}/students/{userId}")]
-    public async Task<IActionResult> RemoveGroupStudent(string id, string userId, CancellationToken ct)
-    {
-        var result = await academics.RemoveGroupMemberAsync(id, userId, instructor: false, ct);
-        return result.IsSuccess ? NoContent() : this.ToProblem(result.Error!);
-    }
+    public IActionResult RemoveGroupStudent(string id, string userId) => this.ToProblem(StudentsManagedByAdmin());
+
+    private static AppError StudentsManagedByAdmin() => new(ErrorCodes.StudentsManagedByAdmin,
+        "Students are enrolled by the Admin. Instructors can view the students of their courses but cannot add or remove them.");
 
     // Phase 10 (C5): the students enrolled in one of the instructor's courses; another course is 404.
     [HttpGet("subjects/{id}/students")]

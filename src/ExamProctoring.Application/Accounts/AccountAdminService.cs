@@ -321,8 +321,9 @@ public sealed class AccountAdminService(
         var documents = new List<(IdentityDocumentKind Kind, string Number, UploadedFile Image)>();
         if (request.NationalIdImage is { } nationalImage)
             documents.Add((IdentityDocumentKind.NationalId, nationalId, nationalImage));
-        if (!string.IsNullOrWhiteSpace(request.CollegeStudentId) && request.CollegeIdImage is { } collegeImage)
-            documents.Add((IdentityDocumentKind.CollegeId, request.CollegeStudentId.Trim(), collegeImage));
+        if (request.CollegeIdImage is { } collegeImage)
+            documents.Add((IdentityDocumentKind.CollegeId,
+                string.IsNullOrWhiteSpace(request.CollegeStudentId) ? academicId : request.CollegeStudentId.Trim(), collegeImage));
 
         ApplicationUser? student;
         var writtenKeys = new List<string>();

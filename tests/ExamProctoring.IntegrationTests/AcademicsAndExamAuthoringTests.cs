@@ -110,7 +110,7 @@ public sealed class AcademicsAndExamAuthoringTests(ApiFactory factory)
         var groupId = (await JsonAsync(group)).RootElement.GetProperty("id").GetGuid();
         await SendAsync(HttpMethod.Post, $"/api/admin/groups/{groupId}/instructors", admin, new { userIds = new[] { instructor.Id } });
         var groupStudent = await _api.CreateUserAsync(RoleNames.Student);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/groups/{groupId}/students", token, new { userIds = new[] { groupStudent.Id } })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"/api/admin/groups/{groupId}/students", admin, new { userIds = new[] { groupStudent.Id } })).StatusCode);
         var exam = await CreateExamAsync(token);
 
         // Phase 12 (TL-E, U-4): a new exam goes to the students enrolled in its course; nobody picks students or groups.

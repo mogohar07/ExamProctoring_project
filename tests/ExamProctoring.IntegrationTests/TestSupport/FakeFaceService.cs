@@ -19,17 +19,23 @@ public sealed class FakeFaceService : IFaceVerificationService
 
     public int Calls { get; private set; }
 
-    public Task<FaceAnalysis> AnalyzeAsync(FaceImage image, CancellationToken ct)
+    // Whether the last analysis was of an identity card (no liveness check).
+    public bool? LastAnalyzeFromDocument { get; private set; }
+
+    public Task<FaceAnalysis> AnalyzeAsync(FaceImage image, CancellationToken ct, bool fromDocument = false)
     {
         Calls++;
+        LastAnalyzeFromDocument = fromDocument;
         if (Has(image, "DOWN"))
             throw new FaceServiceUnavailableException("timeout");
         if (Has(image, "NOFACE"))
             return Task.FromResult(new FaceAnalysis(false, 0, [FaceProblems.NoFace], null, null, null, null));
         if (Has(image, "TWOFACES"))
             return Task.FromResult(new FaceAnalysis(false, 2, [FaceProblems.MultipleFaces], null, null, null, null));
-        if (Has(image, "SPOOF"))
+        if (Has(image, "SPOOF") && !fromDocument)
             return Task.FromResult(new FaceAnalysis(false, 1, [FaceProblems.SpoofSuspected], 0.9m, 0.31m, 0.8m, "FakeLiveness"));
+        if (fromDocument)
+            return Task.FromResult(new FaceAnalysis(true, 1, [], 0.88m, null, null, null));
         return Task.FromResult(new FaceAnalysis(true, 1, [], 0.91m, 0.97m, 0.8m, "FakeLiveness"));
     }
 

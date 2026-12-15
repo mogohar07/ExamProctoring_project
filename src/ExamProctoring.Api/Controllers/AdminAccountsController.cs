@@ -1,6 +1,7 @@
 using ExamProctoring.Api.Authorization;
 using ExamProctoring.Api.Errors;
 using ExamProctoring.Application.Accounts;
+using ExamProctoring.Application.Academics;
 using ExamProctoring.Application.Accounts.Import;
 using ExamProctoring.Application.Identity;
 using Microsoft.AspNetCore.Authorization;
@@ -14,7 +15,8 @@ namespace ExamProctoring.Api.Controllers;
 [Route("api/admin")]
 [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
 public sealed class AdminAccountsController(
-    AccountAdminService accountAdminService, StudentImportService studentImport, FaceRegistrationService faces) : ControllerBase
+    AccountAdminService accountAdminService, StudentImportService studentImport, FaceRegistrationService faces, AcademicService academics)
+    : ControllerBase
 {
     // §6.9, D23. Lists other people's accounts, so the response is marked not cacheable.
     [HttpGet("accounts")]
@@ -329,6 +331,87 @@ public sealed class AdminAccountsController(
             return problem;
         var result = await studentImport.PreviewAsync(request!, cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error!);
+    }
+
+    // New course with its students (Excel), in one step. multipart/form-data: name (required), code, description,
+    // academicYear, semester and file (.xlsx, the student template). Preview checks everything and writes nothing; the
+    // create endpoint saves the course and enrolls the students in one transaction, or saves nothing at all
+    // (400 on the course fields, 409 duplicate_subject, 422 student_import_has_errors, 400 on file, 503 when student
+    // accounts are not configured). 201 { subject, import }.
+    [HttpPost("subjects/with-students/preview")]
+    [DisableFormValueBinding]
+    [RequestSizeLimit(ImportFormMaxBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = ImportFormMaxBytes, MemoryBufferThreshold = (int)ImportFormMaxBytes)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<StudentImportPreviewResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
+    public async Task<IActionResult> PreviewCourseWithStudents(CancellationToken cancellationToken)
+    {
+        var (form, problem) = await ReadCourseFormAsync(cancellationToken);
+        if (problem is not null)
+            return problem;
+        var subject = await academics.PrepareNewSubjectAsync(form!.Subject, cancellationToken);
+        if (!subject.IsSuccess)
+            return this.ToProblem(subject.Error!);
+        var result = await studentImport.PreviewNewCourseAsync(subject.Value!, form.File, cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error!);
+    }
+
+    [HttpPost("subjects/with-students")]
+    [DisableFormValueBinding]
+    [RequestSizeLimit(ImportFormMaxBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = ImportFormMaxBytes, MemoryBufferThreshold = (int)ImportFormMaxBytes)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<CourseWithStudentsResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status422UnprocessableEntity, "application/problem+json")]
+    public async Task<IActionResult> CreateCourseWithStudents(CancellationToken cancellationToken)
+    {
+        var (form, problem) = await ReadCourseFormAsync(cancellationToken);
+        if (problem is not null)
+            return problem;
+        var subject = await academics.PrepareNewSubjectAsync(form!.Subject, cancellationToken);
+        if (!subject.IsSuccess)
+            return this.ToProblem(subject.Error!);
+        var result = await studentImport.CreateCourseWithStudentsAsync(subject.Value!, form.File, cancellationToken);
+        if (!result.IsSuccess)
+            return this.ToProblem(result.Error!);
+        var detail = await academics.GetSubjectAsync(subject.Value!.Id.ToString(), cancellationToken);
+        return StatusCode(StatusCodes.Status201Created, new CourseWithStudentsResponse(detail.Value!, result.Value!));
+    }
+
+    private sealed record CourseForm(SubjectRequest Subject, UploadedFile? File);
+
+    private async Task<(CourseForm? Form, IActionResult? Problem)> ReadCourseFormAsync(CancellationToken cancellationToken)
+    {
+        if (!Request.HasFormContentType)
+            return (null, this.ToProblem(ImportFormError("The request must be multipart/form-data.")));
+        IFormCollection form;
+        try
+        {
+            form = await Request.ReadFormAsync(cancellationToken);
+        }
+        catch (InvalidDataException)
+        {
+            return (null, this.ToProblem(ImportFormError("The form could not be read.")));
+        }
+
+        var file = form.Files.GetFile("file");
+        if (file is not null && file.Length > StudentImportRequest.MaxFileBytes)
+            return (null, this.PayloadTooLarge($"The file must be at most {StudentImportRequest.MaxFileBytes / (1024 * 1024)} MB."));
+        UploadedFile? uploaded = null;
+        if (file is not null)
+        {
+            using var buffer = new MemoryStream((int)file.Length);
+            await using (var stream = file.OpenReadStream())
+                await stream.CopyToAsync(buffer, cancellationToken);
+            uploaded = new UploadedFile(file.FileName, buffer.ToArray());
+        }
+
+        var subject = new SubjectRequest(Text(form, "name"), Text(form, "code"), Text(form, "description"),
+            Text(form, "academicYear"), Text(form, "semester"));
+        return (new CourseForm(subject, uploaded), null);
     }
 
     private async Task<IActionResult> ImportAsync(string? routeSubjectId, CancellationToken cancellationToken)

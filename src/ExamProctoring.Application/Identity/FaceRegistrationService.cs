@@ -30,8 +30,49 @@ public sealed class FaceRegistrationService(
     // GET /api/me/face
     public async Task<Result<FaceRegistrationResponse>> GetMineAsync(CancellationToken ct)
     {
-        var registration = await db.FaceRegistrations.AsNoTracking().SingleOrDefaultAsync(f => f.UserId == currentUser.UserId, ct);
-        return Result<FaceRegistrationResponse>.Success(new FaceRegistrationResponse(registration is not null, registration?.RegisteredAt, faces.IsEnabled));
+        var me = currentUser.UserId;
+        var registration = await db.FaceRegistrations.AsNoTracking().SingleOrDefaultAsync(f => f.UserId == me, ct);
+        var cardOnFile = await db.IdentityDocuments.AnyAsync(d => d.UserId == me && d.Kind == IdentityDocumentKind.CollegeId, ct);
+        return Result<FaceRegistrationResponse>.Success(new FaceRegistrationResponse(registration is not null, registration?.RegisteredAt, faces.IsEnabled)
+        {
+            IdentityCardOnFile = cardOnFile,
+        });
+    }
+
+    // POST /api/me/identity-card (multipart: photo, a JPG or PNG of the student's Academic ID card, at most 2 MB).
+    // First-time identity registration before an exam: the AI service checks the card shows one usable face (no liveness:
+    // it is a printed photo); then the card is stored as the student's College ID document and its photo becomes the
+    // reference face that the live photo is compared with before every exam. Once a reference exists, it cannot be
+    // replaced by the student (409 face_already_registered); an admin can change it.
+    public async Task<Result<FaceRegistrationResponse>> RegisterMyIdentityCardAsync(UploadedFile? photo, CancellationToken ct)
+    {
+        if (await db.FaceRegistrations.AnyAsync(f => f.UserId == currentUser.UserId, ct))
+            return Result<FaceRegistrationResponse>.Failure(AlreadyRegistered());
+
+        return await RegisterAsync(currentUser.UserId, photo, replace: false, ct, fromCard: true, saveCard: true);
+    }
+
+    // POST /api/me/identity-card/use-existing: the Admin already uploaded the student's Academic ID card (College ID
+    // photo, at account creation), so the student does not upload it again; that photo becomes the reference face.
+    public async Task<Result<FaceRegistrationResponse>> RegisterFromStoredIdentityCardAsync(CancellationToken ct)
+    {
+        var me = currentUser.UserId;
+        if (await db.FaceRegistrations.AnyAsync(f => f.UserId == me, ct))
+            return Result<FaceRegistrationResponse>.Failure(AlreadyRegistered());
+
+        var card = await db.IdentityDocuments.AsNoTracking().SingleOrDefaultAsync(d => d.UserId == me && d.Kind == IdentityDocumentKind.CollegeId, ct);
+        if (card is null)
+            return Result<FaceRegistrationResponse>.Failure(new AppError(ErrorCodes.IdentityCardNotFound,
+                "No Academic ID card is on file. Upload a photo of your Academic ID card."));
+        var stored = await store.ReadAsync(card.StorageKey, ct);
+        if (stored is null)
+        {
+            logger.LogError("The identity document {DocumentId} has no stored photo.", card.Id);
+            return Result<FaceRegistrationResponse>.Failure(new AppError(ErrorCodes.IdentityCardNotFound,
+                "The Academic ID card on file could not be read. Upload a photo of your Academic ID card."));
+        }
+
+        return await RegisterAsync(me, new UploadedFile("identity-card", protector.Unprotect(stored)), replace: false, ct, fromCard: true, saveCard: false);
     }
 
     // POST /api/me/face (multipart: photo). Only when the student has no registered face yet.
@@ -101,7 +142,8 @@ public sealed class FaceRegistrationService(
         return Result<IdentityDocumentImage>.Success(new IdentityDocumentImage(protector.Unprotect(stored), registration.ContentType));
     }
 
-    private async Task<Result<FaceRegistrationResponse>> RegisterAsync(Guid studentId, UploadedFile? photo, bool replace, CancellationToken ct)
+    private async Task<Result<FaceRegistrationResponse>> RegisterAsync(
+        Guid studentId, UploadedFile? photo, bool replace, CancellationToken ct, bool fromCard = false, bool saveCard = false)
     {
         if (FacePhoto.Problem(photo) is { } invalid)
             return Result<FaceRegistrationResponse>.Failure(invalid);
@@ -112,7 +154,7 @@ public sealed class FaceRegistrationService(
         FaceAnalysis analysis;
         try
         {
-            analysis = await faces.AnalyzeAsync(new FaceImage(contentType, photo.Content), ct);
+            analysis = await faces.AnalyzeAsync(new FaceImage(contentType, photo.Content), ct, fromDocument: fromCard);
         }
         catch (FaceServiceUnavailableException exception)
         {
@@ -124,7 +166,9 @@ public sealed class FaceRegistrationService(
         {
             logger.LogInformation("Face registration for student {StudentId} was not accepted ({Problems}).", studentId, string.Join(",", analysis.Problems));
             return Result<FaceRegistrationResponse>.Failure(new AppError(ErrorCodes.FaceNotAccepted,
-                "The photo was not accepted. Take a new photo: one face, looking at the camera, in good light.",
+                fromCard
+                    ? "The card photo was not accepted. Take a clear photo of your Academic ID card, with your face photo visible and sharp."
+                    : "The photo was not accepted. Take a new photo: one face, looking at the camera, in good light.",
                 new Dictionary<string, string[]> { ["photo"] = [.. analysis.Problems] }));
         }
 
@@ -132,6 +176,8 @@ public sealed class FaceRegistrationService(
         var key = Guid.NewGuid().ToString("N");
         await store.SaveAsync(key, protector.Protect(photo.Content), ct);
         string? replacedKey = null;
+        string? cardKey = null;
+        string? replacedCardKey = null;
         var registration = new FaceRegistration
         {
             UserId = studentId,
@@ -163,9 +209,37 @@ public sealed class FaceRegistrationService(
                 await db.SaveChangesAsync(ct);
             }
 
+            if (saveCard)
+            {
+                // The card is also the student's College ID document (numbered with the Academic ID), replacing an older one.
+                if (await db.IdentityDocuments.SingleOrDefaultAsync(d => d.UserId == studentId && d.Kind == IdentityDocumentKind.CollegeId, ct) is { } oldCard)
+                {
+                    replacedCardKey = oldCard.StorageKey;
+                    db.IdentityDocuments.Remove(oldCard);
+                    await db.SaveChangesAsync(ct);
+                }
+
+                var academicId = await db.Users.Where(u => u.Id == studentId).Select(u => u.AcademicId).SingleAsync(ct);
+                cardKey = Guid.NewGuid().ToString("N");
+                await store.SaveAsync(cardKey, protector.Protect(photo.Content), ct);
+                db.IdentityDocuments.Add(new IdentityDocument
+                {
+                    UserId = studentId,
+                    Kind = IdentityDocumentKind.CollegeId,
+                    ProtectedNumber = protector.Protect(academicId ?? string.Empty),
+                    StorageKey = cardKey,
+                    ContentType = contentType,
+                    SizeBytes = photo.Content.Length,
+                    UploadedAt = now,
+                    UploadedById = currentUser.UserId,
+                });
+                audit.Stage(AuditActions.AddIdentityDocument, "account", studentId.ToString(), "kind=CollegeId;source=student");
+            }
+
             db.FaceRegistrations.Add(registration);
             await audit.WriteAsync(AuditActions.RegisterFace, "account", studentId.ToString(),
-                $"self={(studentId == currentUser.UserId).ToString().ToLowerInvariant()};replaced={(replacedKey is not null).ToString().ToLowerInvariant()}", ct);
+                $"self={(studentId == currentUser.UserId).ToString().ToLowerInvariant()};replaced={(replacedKey is not null).ToString().ToLowerInvariant()}"
+                    + (fromCard ? ";source=identity_card" : string.Empty), ct);
             await transaction.CommitAsync(ct);
         }
         catch (DbUpdateException) when (!replace)
@@ -173,21 +247,26 @@ public sealed class FaceRegistrationService(
             // A concurrent registration of the same student won the unique index.
             await transaction.RollbackAsync(CancellationToken.None);
             await DeleteFileAsync(key);
-            return Result<FaceRegistrationResponse>.Failure(new AppError(ErrorCodes.FaceAlreadyRegistered,
-                "Your face is already registered. Ask an administrator if it must be changed."));
+            if (cardKey is not null)
+                await DeleteFileAsync(cardKey);
+            return Result<FaceRegistrationResponse>.Failure(AlreadyRegistered());
         }
         catch
         {
             await transaction.RollbackAsync(CancellationToken.None);
             await DeleteFileAsync(key);
+            if (cardKey is not null)
+                await DeleteFileAsync(cardKey);
             throw;
         }
 
         if (replacedKey is not null)
             await DeleteFileAsync(replacedKey);
+        if (replacedCardKey is not null)
+            await DeleteFileAsync(replacedCardKey);
         logger.LogInformation("Face registered for student {StudentId} by {ActorId}.", studentId, currentUser.UserId);
         return Result<FaceRegistrationResponse>.Success(studentId == currentUser.UserId
-            ? new FaceRegistrationResponse(true, now, true)
+            ? new FaceRegistrationResponse(true, now, true) { IdentityCardOnFile = fromCard || await db.IdentityDocuments.AnyAsync(d => d.UserId == studentId && d.Kind == IdentityDocumentKind.CollegeId, CancellationToken.None) }
             : Describe(registration));
     }
 
@@ -231,6 +310,9 @@ public sealed class FaceRegistrationService(
         new(ErrorCodes.AiServiceUnavailable, "The face verification service is not available. Try again in a moment.");
 
     private static AppError AccountNotFound() => new(ErrorCodes.AccountNotFound, "The account was not found.");
+
+    private static AppError AlreadyRegistered() => new(ErrorCodes.FaceAlreadyRegistered,
+        "Your identity is already registered. Ask an administrator if it must be changed.");
 
     private static AppError FaceNotFound() => new(ErrorCodes.FaceNotFound, "No face is registered for this student.");
 }
