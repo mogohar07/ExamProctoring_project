@@ -8,6 +8,7 @@ What the backend does for proctoring, how to configure it, and what it cannot do
 |---|---|---|
 | Consent | `POST /api/exams/{id}/consent` | Required before an attempt starts (`Proctoring:RequireConsent`, default true). Stored once per student and exam. |
 | Browser events | `POST /api/attempts/{id}/events` | The website reports what it detects. Each event is stored with its weight; most raise the attempt's warning count. |
+| Exam monitoring (webcam) | `POST /api/attempts/{id}/frames` | The exam page sends one webcam frame every `frameIntervalSeconds` (in the attempt response; null = off). The backend asks the AI service (`AI_SERVICE_CONTRACT.md` §4b) and records `NoFaceDetected`, `MultipleFacesDetected`, `LookingAway`, `PhoneDetected` and `IdentityMismatch` itself. See "Configuration (`ProctoringFrames` section)". |
 | Heartbeat | `POST /api/attempts/{id}/heartbeat` | The exam page calls it every `heartbeatIntervalSeconds` (in the attempt response). A background job records `HeartbeatMissed` when an open attempt is silent for longer than `Proctoring:HeartbeatGraceSeconds`. |
 | Warning limit | exam `warningLimit` | When the warning count reaches it, the attempt becomes `Terminated`: answers are locked, saved answers are graded, the student is notified. |
 | Review | `GET /api/incidents`, `PUT /api/incidents/{id}/decision`, `GET /api/exams/{id}/integrity` | The exam's instructor dismisses or confirms each event. The integrity score and risk level are advisory: they never change marks and are never shown to students. |
@@ -16,7 +17,7 @@ What the backend does for proctoring, how to configure it, and what it cannot do
 
 Event types the website may send: `TabOrWindowSwitch`, `FullscreenExit`, `CopyPasteAttempt`, `ContextMenuAttempt`,
 `ScreenshotKeyPressed`, `NoFaceDetected`, `MultipleFacesDetected`, `LookingAway`, `VoiceDetected`, `CameraOrMicLost`.
-`HeartbeatMissed` is recorded by the server only.
+`HeartbeatMissed` and `IdentityMismatch` are recorded by the server only.
 
 ## Configuration (`Proctoring` section)
 
@@ -33,6 +34,25 @@ Event types the website may send: `TabOrWindowSwitch`, `FullscreenExit`, `CopyPa
 
 The warning limit itself is per exam (`warningLimit`, 1–20; new exams take `Exams:WarningLimit`, default 20).
 
+## Configuration (`ProctoringFrames` section)
+
+Used only when `FaceVerification:Provider` is `AiService` (otherwise `frameIntervalSeconds` is null and the endpoint answers
+`503 ai_not_configured`). Frames are never stored or logged; only the incidents are.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | true | Turn exam monitoring off without turning off the pre-exam face check. |
+| `FrameIntervalSeconds` | 5 | Told to the client (`frameIntervalSeconds`, `nextFrameSeconds`). |
+| `MinIntervalSeconds` | 2 | A frame sooner than this after the last one is not analysed (`analyzed: false`). |
+| `NoFaceFrames` / `MultipleFacesFrames` / `LookingAwayFrames` | 2 / 2 / 3 | Frames in a row before the incident is recorded. |
+| `PhoneWindow` / `PhoneHits` | 3 / 2 | A phone must be seen in `PhoneHits` of the last `PhoneWindow` frames. |
+| `CalibrationFrames` / `CalibrationMaxYaw` | 3 / 0.35 | The student's own gaze baseline: the median of the first centred frames. |
+| `EventCooldownSeconds` | 60 | The same incident is recorded at most once per this time. |
+| `IdentityCheckMinutes` | 5 | One identity check (ArcFace against the Academic ID card) at a random moment in each period. |
+| `IdentityMismatchConfirmations` | 2 | Mismatches in a row (the next frame re-checks at once) before `IdentityMismatch` is recorded. |
+
+If the AI service is down, the frame answers `503 ai_service_unavailable` and nothing is recorded against the student.
+
 ## Configuration (`Collusion` section)
 
 | Key | Default | Meaning |
@@ -48,9 +68,12 @@ Environment variables: `Collusion__ThresholdPercent`, `Collusion__MinWords`, `Co
 - **Detection happens in the browser.** The backend records and enforces what the website reports. A student who changes
   the page's JavaScript can stop events from being sent. The heartbeat makes a page that stops talking visible to the
   instructor, but it cannot prove the page was honest.
-- **No camera or microphone analysis exists in this backend.** `NoFaceDetected`, `MultipleFacesDetected`, `LookingAway` and
-  `VoiceDetected` are accepted only if the website (or a future separate service) detects them. Nothing in the backend
-  receives or stores video, audio or images of the student.
+- **Camera analysis depends on the website sending frames.** With exam monitoring on, the backend analyses the frames
+  it receives through the AI service; it cannot tell whether a frame came from the real webcam. A student who blocks the
+  camera gets `CameraOrMicLost`, and a page that stops sending is visible through the heartbeat. Frames are not stored.
+  There is no microphone analysis: `VoiceDetected` is accepted only if the website reports it.
+- **The thresholds are not calibrated yet.** Phone, gaze and identity limits come from the AI repo's defaults; try them
+  with real webcams and lighting before relying on them. Every incident is reviewed by the instructor.
 - **"Website only" is based on request headers.** A session opened by logging in from an allowed website origin carries
   `cli=web` in its token, and exam-taking requests must also carry that origin (or be same-origin). Browsers set these
   headers themselves, which stops the mobile app and casual tools, but a determined user with a script can forge headers.

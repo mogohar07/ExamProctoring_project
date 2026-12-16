@@ -119,6 +119,52 @@ Response `200`:
 distance **≤ 0.68** = match (the DeepFace default), liveness score **≥ 0.80** = live. The service always returns the
 threshold it used, and the Backend stores score and threshold with every attempt, so results can be audited later.
 
+## 4b. Exam monitoring: `POST /v1/proctoring/frame` (during the exam)
+
+*Added 2026-12-16; implemented in the AI team's repository (`service/`, models of the desktop proctoring program) and
+in the Backend (`POST /api/attempts/{id}/frames`).* The exam page sends one webcam frame about every 5 s to the Backend,
+which forwards it here. The service is **stateless**: it reports what this one frame shows; the Backend keeps the
+history and decides when several frames in a row are an incident. Nothing is stored.
+
+Request:
+
+```json
+{
+  "requestId": "9c2e…",
+  "image": { "contentType": "image/jpeg", "data": "<base64>" },
+  "gazeBaseline": { "headYaw": 0.01, "irisH": -0.02, "headPitch": 0.62, "eyeV": 0.09 }
+}
+```
+
+`gazeBaseline` (optional): the student's own "looking at the screen" position, which the Backend measures as the median
+of the first frames' gaze values. Without it `gaze.direction` is `null`.
+
+Response `200`:
+
+```json
+{
+  "requestId": "9c2e…",
+  "faceCount": 1,
+  "phone": { "detected": false, "confidence": 0.03, "threshold": 0.40, "model": "YOLO11" },
+  "gaze": { "faceFound": true, "direction": "CENTER", "headYaw": 0.02, "irisH": -0.01, "headPitch": 0.61,
+            "eyeV": 0.08, "blink": 0.04, "model": "MediaPipe FaceLandmarker" }
+}
+```
+
+- `faceCount`: faces at least 40 px high (YuNet).
+- `phone`: YOLO11 "cell phone" (COCO 67) with look-alike rejection; `detected` = `confidence >= threshold`. `null` when
+  the model is not loaded.
+- `gaze`: MediaPipe Face Landmarker. `direction` is one of `CENTER`, `LEFT`, `RIGHT`, `DOWN`, `UP`, `AWAY`, `CLOSED`,
+  `NO_FACE`, relative to `gazeBaseline`. `null` when the model is not loaded.
+- `/v1/health` adds `phoneDetection` and `gazeTracking` capabilities.
+
+Backend rules (`ProctoringFrames` settings): `NoFaceDetected` after 2 frames in a row without a face,
+`MultipleFacesDetected` after 2 with more than one, `PhoneDetected` when 2 of the last 3 frames show a phone (with the
+highest confidence), `LookingAway` after 3 frames looking left, right, down or away; the same type at most once a
+minute. Once in every 5-minute interval, at a random moment, the frame is compared with the registered Academic ID
+photo through §4 (`verify`); a mismatch confirmed on the next frame is `IdentityMismatch`. A failure of the service is
+never an incident.
+
 ## 5. Questions: `POST /v1/practice/questions` (AI self-assessment)
 
 The Backend extracts the text from the student's PDF or Word file and sends **text**, not the file, so any provider

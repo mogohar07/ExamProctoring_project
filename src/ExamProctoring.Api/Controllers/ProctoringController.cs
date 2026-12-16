@@ -1,8 +1,10 @@
 using ExamProctoring.Api.Authorization;
 using ExamProctoring.Api.Errors;
+using ExamProctoring.Api.RateLimiting;
 using ExamProctoring.Application.Proctoring;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ExamProctoring.Api.Controllers;
 
@@ -10,7 +12,7 @@ namespace ExamProctoring.Api.Controllers;
 // collusion.
 [ApiController]
 [Route("api")]
-public sealed class ProctoringController(ProctoringService proctoring, CollusionService collusion) : ControllerBase
+public sealed class ProctoringController(ProctoringService proctoring, CollusionService collusion, ProctoringFrameService frames) : ControllerBase
 {
     [HttpPost("exams/{id}/consent")]
     [Authorize(Policy = AuthorizationPolicies.StudentOnly)]
@@ -37,6 +39,32 @@ public sealed class ProctoringController(ProctoringService proctoring, Collusion
     public async Task<IActionResult> RecordEvent(string id, ProctoringEventRequest request, CancellationToken ct)
     {
         var result = await proctoring.RecordEventAsync(id, request, ct);
+        return result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error!);
+    }
+
+    // Exam monitoring: one webcam frame (multipart "photo", JPEG or PNG, at most 2 MB). The AI service looks at it; an
+    // incident is recorded only when several frames in a row show it. The frame is not stored. 503 when the AI service
+    // is off or down: the exam continues and nothing is recorded against the student.
+    [HttpPost("attempts/{id}/frames")]
+    [Authorize(Policy = AuthorizationPolicies.StudentOnly)]
+    [RequireWebExamClient]
+    [EnableRateLimiting(RateLimitPolicies.ProctoringFrame)]
+    [DisableFormValueBinding]
+    [RequestSizeLimit(FaceController.PhotoFormMaxBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = FaceController.PhotoFormMaxBytes, MemoryBufferThreshold = (int)FaceController.PhotoFormMaxBytes)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<ProctoringFrameResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable, "application/problem+json")]
+    public async Task<IActionResult> Frame(string id, CancellationToken ct)
+    {
+        var (photo, problem) = await FacePhotoForm.ReadAsync(this, ct);
+        if (problem is not null)
+            return problem;
+        var result = await frames.AnalyzeAsync(id, photo, ct);
         return result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error!);
     }
 

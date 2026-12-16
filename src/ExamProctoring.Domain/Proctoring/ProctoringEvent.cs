@@ -20,6 +20,10 @@ public enum ProctoringEventType
     // detection; it stores what the client reports, with the service's confidence and evidence reference).
     PhoneDetected,
     SpoofSuspected,
+
+    // Exam monitoring (POST /api/attempts/{id}/frames): recorded by the server from the AI service's answers when the
+    // random identity check during the exam finds another person twice in a row. Never sent by the browser.
+    IdentityMismatch,
 }
 
 public enum ProctoringEventSource

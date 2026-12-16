@@ -48,6 +48,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     // The AI team's face service stand-in (off unless a test turns it on).
     public FakeFaceService Faces { get; } = new();
 
+    // The AI service's exam monitoring stand-in (off unless a test turns it on).
+    public FakeFrameAnalyzer Frames { get; } = new();
+
     // The practice question generator stand-in (off unless a test turns it on).
     public FakePracticeGenerator Practice { get; } = new();
 
@@ -91,6 +94,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 CodeRunner.Enabled ? CodeRunner : new ExamProctoring.Infrastructure.CodeExecution.DisabledCodeRunner());
             services.AddScoped<ExamProctoring.Application.Identity.IFaceVerificationService>(_ =>
                 Faces.Enabled ? Faces : new ExamProctoring.Infrastructure.Ai.DisabledFaceVerificationService());
+            services.AddScoped<ExamProctoring.Application.Proctoring.IProctoringFrameAnalyzer>(_ =>
+                Frames.Enabled ? Frames : new ExamProctoring.Infrastructure.Ai.DisabledProctoringAnalyzer());
             services.AddScoped<ExamProctoring.Application.Practice.IPracticeQuestionGenerator>(_ =>
                 Practice.Enabled ? Practice : new ExamProctoring.Infrastructure.Ai.DisabledPracticeGenerator());
             // Tests run generation passes themselves (PracticeGenerationService), so no background pass races with them.

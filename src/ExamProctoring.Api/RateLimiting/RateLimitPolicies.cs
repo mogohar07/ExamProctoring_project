@@ -16,6 +16,7 @@ public static class RateLimitPolicies
     public const string AiGenerate = "ai-generate";
     public const string FaceCheck = "face-check";
     public const string LectureUpload = "lecture-upload";
+    public const string ProctoringFrame = "proctoring-frame";
 
     public static IServiceCollection AddApiRateLimiting(this IServiceCollection services)
     {
@@ -35,6 +36,9 @@ public static class RateLimitPolicies
             options.AddPolicy(AiGenerate, context => PerIpPerMinute(context, permitLimit: 10));
             // Face registration and the pre-exam identity check each call the AI service (also limited per student and exam).
             options.AddPolicy(FaceCheck, context => PerIpPerMinute(context, permitLimit: 10));
+            // Exam monitoring: one frame every few seconds per student, and a whole class can share one IP address
+            // (also limited per attempt by ProctoringFrames:MinIntervalSeconds).
+            options.AddPolicy(ProctoringFrame, context => PerIpPerMinute(context, permitLimit: 1200));
             // Lecture files are read in memory (up to 10 MB each).
             options.AddPolicy(LectureUpload, context => PerIpPerMinute(context, permitLimit: 10));
         });
