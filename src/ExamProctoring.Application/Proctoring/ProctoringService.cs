@@ -76,9 +76,9 @@ public sealed class ProctoringService(
         if (await OwnAttemptAsync(attemptId, ct) is not { } attempt)
             return Result<ProctoringStateResponse>.Failure(AttemptNotFound());
         if (!Enum.TryParse<ProctoringEventType>(request.Type, ignoreCase: true, out var type) || !Enum.IsDefined(type)
-            || type == ProctoringEventType.HeartbeatMissed || int.TryParse(request.Type, out _))
+            || ServerOnly.Contains(type) || int.TryParse(request.Type, out _))
             return Result<ProctoringStateResponse>.Failure(Field("type",
-                $"Type must be one of: {string.Join(", ", Enum.GetNames<ProctoringEventType>().Where(n => n != nameof(ProctoringEventType.HeartbeatMissed)))}."));
+                $"Type must be one of: {string.Join(", ", Enum.GetValues<ProctoringEventType>().Where(t => !ServerOnly.Contains(t)))}."));
         if (request.Details is { Length: > ProctoringEvent.DetailsMaxLength })
             return Result<ProctoringStateResponse>.Failure(Field("details", $"Details must be at most {ProctoringEvent.DetailsMaxLength} characters."));
         if (request.Confidence is < 0m or > 1m)
@@ -129,6 +129,17 @@ public sealed class ProctoringService(
 
         return silent.Count;
     }
+
+    // Event types only the server records (the browser can't send them).
+    private static readonly HashSet<ProctoringEventType> ServerOnly = [ProctoringEventType.HeartbeatMissed, ProctoringEventType.IdentityMismatch];
+
+    // Exam monitoring (ProctoringFrameService): an incident the server found in the AI service's answers.
+    public Task<Result<ProctoringStateResponse>> RecordDetectedAsync(
+        ExamAttempt attempt, ProctoringEventType type, string details, decimal? confidence, CancellationToken ct) =>
+        RecordAsync(attempt, type, ProctoringEventSource.Server, null, details, ct, confidence);
+
+    public Task<Result<ProctoringStateResponse>> CurrentStateAsync(Guid attemptId, CancellationToken ct) =>
+        StateAsync(attemptId, terminated: false, ct);
 
     private async Task<Result<ProctoringStateResponse>> RecordAsync(
         ExamAttempt attempt, ProctoringEventType type, ProctoringEventSource source, DateTimeOffset? occurredAt, string? details, CancellationToken ct,

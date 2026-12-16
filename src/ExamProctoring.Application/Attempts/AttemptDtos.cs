@@ -114,6 +114,10 @@ public sealed record StudentAttemptResponse(
     public int WarningLimit { get; init; }
 
     public int HeartbeatIntervalSeconds { get; init; }
+
+    // Exam monitoring with the AI service: send a webcam frame to POST /api/attempts/{id}/frames this often. Null when
+    // monitoring is off on this server (then the page does not turn the camera on).
+    public int? FrameIntervalSeconds { get; init; }
 }
 
 // PUT /api/attempts/{id}/answers/{questionId}. Revision is the client's counter for this answer: a save with a

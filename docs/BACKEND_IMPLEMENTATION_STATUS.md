@@ -248,6 +248,15 @@ Problem Details (Phases 1–8).
 |---|---|
 | Collusion report | Done. `GET /api/exams/{id}/collusion` for the instructors who manage the exam, after a published exam has ended (`409 exam_not_ended` before). For each Essay and Code question, every pair of answers is compared with the Jaccard similarity of their 3-word sequences, after normalizing case, punctuation and Arabic letters (diacritics, tatweel, alef/yeh/teh marbuta forms). Pairs at or above `Collusion:ThresholdPercent` (80) are listed, most similar first; answers under `Collusion:MinWords` (15) are skipped. Calculated on request like the integrity report: **no table and no migration**. Advisory only; never shown to students. See `PROCTORING_SETUP.md`. |
 
+## Exam monitoring with the AI service (2026-12-16)
+
+| Feature | State |
+|---|---|
+| Webcam frames during the exam | Done. `POST /api/attempts/{id}/frames` (student, website only, multipart `photo`). The backend sends the frame to the AI service (`POST /v1/proctoring/frame`, `AI_SERVICE_CONTRACT.md` §4b) and records `NoFaceDetected`, `MultipleFacesDetected`, `LookingAway` and `PhoneDetected` only after several frames agree, at most once a minute per type. Gaze uses the student's own baseline from the first centred frames. The attempt response gives `frameIntervalSeconds` (null when off). Frames are never stored or logged. |
+| Identity during the exam | Done. At a random moment in every 5 minutes, one frame with one face is compared (ArcFace) with the Academic ID card; two mismatches in a row record the new server-only event `IdentityMismatch` (weight 5). Stored as a string: **no migration**. |
+| AI service down | The frame answers `503 ai_service_unavailable` and nothing counts against the student; the website tries again later. |
+| Calibration | Not done: the phone, gaze and identity limits are the AI repo's defaults and must be tried with real webcams. See `PROCTORING_SETUP.md`. |
+
 ## Migrations
 
 `20261119192231_AddAccountsAcademicsAndExamAuthoring`, `20261119200034_AddExamAttempts`,
@@ -342,7 +351,7 @@ No production configuration was changed.
 Run: `dotnet test ExamProctoring.slnx` with `EXAMPROCTORING_TEST_CONNECTION` pointing to a disposable database (the
 integration tests drop and recreate it).
 
-Latest run (2026-12-11, after FR-31): 784 unit tests and 898 integration tests, all passing (before FR-31, after the staging fixes: 773 and 896; after Phase 13: 773 and
+Latest run (2026-12-16, after exam monitoring with the AI service): 792 unit tests and 915 integration tests, all passing (after FR-31: 784 and 898; before FR-31, after the staging fixes: 773 and 896; after Phase 13: 773 and
 894; after Phase 12: 773
 and 890; after Phase 11: 773 and 885; 2026-12-05,
 after Phase 10: 733 and 874; after baseline Phases 8 and 9 and decision D5: 729 and 841; 2026-12-04, after Phases 8 and 9: 715 and 840; 2026-12-02, after Sprint 1–3 phase 7: 699 and 816; after phase 6:

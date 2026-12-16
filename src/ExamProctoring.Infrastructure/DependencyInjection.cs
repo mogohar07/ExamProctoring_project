@@ -172,6 +172,19 @@ public static class DependencyInjection
             sp.GetRequiredService<IOptions<Application.Identity.FaceVerificationOptions>>().Value.Provider == Application.Identity.FaceVerificationProvider.AiService
                 ? sp.GetRequiredService<AiServiceFaceVerification>()
                 : new DisabledFaceVerificationService());
+        // Exam monitoring frames (contract §4b) use the same AI service, address and key as face verification.
+        services.AddHttpClient<AiServiceProctoringAnalyzer>((sp, http) =>
+        {
+            var ai = sp.GetRequiredService<IOptions<AiServiceOptions>>().Value;
+            if (ai.HasValidBaseUrl())
+                http.BaseAddress = new Uri(ai.BaseUrl.TrimEnd('/') + "/");
+            http.Timeout = TimeSpan.FromSeconds(ai.FaceTimeoutSeconds);
+            http.MaxResponseContentBufferSize = 64 * 1024;
+        });
+        services.AddScoped<Application.Proctoring.IProctoringFrameAnalyzer>(sp =>
+            sp.GetRequiredService<IOptions<Application.Identity.FaceVerificationOptions>>().Value.Provider == Application.Identity.FaceVerificationProvider.AiService
+                ? sp.GetRequiredService<AiServiceProctoringAnalyzer>()
+                : new DisabledProctoringAnalyzer());
 
         // Sprint 3 AI self-assessment: lecture text extraction (PDF, Word) and practice question generation. Disabled
         // unless PracticeGeneration:Provider is AiService or Anthropic; never switched automatically (Anthropic costs money).

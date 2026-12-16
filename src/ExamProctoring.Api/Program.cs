@@ -81,6 +81,16 @@ builder.Services.AddOptions<ExamProctoring.Application.Proctoring.ProctoringOpti
         "Proctoring settings are out of range (HeartbeatGraceSeconds must exceed HeartbeatIntervalSeconds, HighRiskFrom must exceed MediumRiskFrom, weights 0-100).")
     .ValidateOnStart();
 
+// Exam monitoring frames with the AI service (docs/AI_SERVICE_CONTRACT.md §4b).
+builder.Services.AddOptions<ExamProctoring.Application.Proctoring.ProctoringFrameOptions>().BindConfiguration(ExamProctoring.Application.Proctoring.ProctoringFrameOptions.SectionName)
+    .Validate(o => o.FrameIntervalSeconds is >= 2 and <= 120 && o.MinIntervalSeconds >= 0 && o.MinIntervalSeconds <= o.FrameIntervalSeconds
+            && o.NoFaceFrames is >= 1 and <= 50 && o.MultipleFacesFrames is >= 1 and <= 50 && o.LookingAwayFrames is >= 1 and <= 50
+            && o.PhoneWindow is >= 1 and <= 50 && o.PhoneHits >= 1 && o.PhoneHits <= o.PhoneWindow
+            && o.CalibrationFrames is >= 1 and <= 50 && o.CalibrationMaxYaw is > 0 and <= 2 && o.EventCooldownSeconds is >= 0 and <= 3600
+            && o.IdentityCheckMinutes is >= 1 and <= 120 && o.IdentityMismatchConfirmations is >= 1 and <= 10,
+        "ProctoringFrames settings are out of range.")
+    .ValidateOnStart();
+
 // Anti-collusion report thresholds (FR-31).
 builder.Services.AddOptions<ExamProctoring.Application.Proctoring.CollusionOptions>().BindConfiguration(ExamProctoring.Application.Proctoring.CollusionOptions.SectionName)
     .Validate(options => options.IsValid(), "Collusion settings are out of range (ThresholdPercent 50-100, MinWords 1-500, ShingleSize 1-10).")

@@ -20,6 +20,8 @@ public sealed class AttemptService(
     Proctoring.ProctoringService proctoring,
     Identity.IdentityVerificationService identityVerification,
     Microsoft.Extensions.Options.IOptions<Proctoring.ProctoringOptions> proctoringOptions,
+    Microsoft.Extensions.Options.IOptions<Proctoring.ProctoringFrameOptions> frameOptions,
+    Proctoring.IProctoringFrameAnalyzer frameAnalyzer,
     IExamSettings settings,
     IClock clock,
     ICurrentUser currentUser,
@@ -148,6 +150,7 @@ public sealed class AttemptService(
             WarningCount = attempt.WarningCount,
             WarningLimit = exam.WarningLimit,
             HeartbeatIntervalSeconds = proctoringOptions.Value.HeartbeatIntervalSeconds,
+            FrameIntervalSeconds = frameOptions.Value.Enabled && frameAnalyzer.IsEnabled ? frameOptions.Value.FrameIntervalSeconds : null,
         });
     }
 
