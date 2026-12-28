@@ -19,6 +19,7 @@ public sealed class AttemptService(
     GradingService grading,
     Proctoring.ProctoringService proctoring,
     Identity.IdentityVerificationService identityVerification,
+    AiProctoring.IAiProctoringClient aiProctoring,
     Microsoft.Extensions.Options.IOptions<Proctoring.ProctoringOptions> proctoringOptions,
     IExamSettings settings,
     IClock clock,
@@ -48,7 +49,9 @@ public sealed class AttemptService(
         // Sprint 2: a passed, unexpired identity check is required to start (not to resume an attempt already started).
         if (studentExams.RequiresIdentityCheck(exam) && !await identityVerification.HasValidVerificationAsync(id, me, now, ct))
             return Failure(new AppError(ErrorCodes.IdentityVerificationRequired,
-                "Identity verification is required before starting this exam (POST /api/exams/{id}/identity-verification)."));
+                aiProctoring.IsEnabled
+                    ? "The camera identity check is required before starting this exam (POST /api/exams/{id}/pre-exam)."
+                    : "Identity verification is required before starting this exam (POST /api/exams/{id}/identity-verification)."));
 
         var questions = await db.Questions.AsNoTracking().Where(q => q.ExamId == id).OrderBy(q => q.Position).ToListAsync(ct);
         if (questions.Count == 0)
@@ -148,6 +151,7 @@ public sealed class AttemptService(
             WarningCount = attempt.WarningCount,
             WarningLimit = exam.WarningLimit,
             HeartbeatIntervalSeconds = proctoringOptions.Value.HeartbeatIntervalSeconds,
+            AiMonitoring = aiProctoring.IsEnabled && attempt.Status == AttemptStatus.InProgress,
         });
     }
 
@@ -277,6 +281,7 @@ public sealed class AttemptService(
         if (submitted > 0)
         {
             logger.LogInformation("Student {StudentId} submitted attempt {AttemptId}.", currentUser.UserId, attempt.Id);
+            await AiProctoring.AiSessionStops.RequestForAttemptAsync(db, attempt.Id, AiProctoring.AiSessionStops.ExamSubmitted, now, ct);
             await grading.AutoGradeAsync(attempt.Id, ct);
         }
         else
@@ -318,12 +323,18 @@ public sealed class AttemptService(
         return await db.ExamAttempts.AsNoTracking().SingleAsync(a => a.Id == attempt.Id, ct);
     }
 
-    private async Task<bool> AutoSubmitAsync(Guid attemptId, CancellationToken ct) =>
-        await db.ExamAttempts.Where(a => a.Id == attemptId && a.Status == AttemptStatus.InProgress)
+    private async Task<bool> AutoSubmitAsync(Guid attemptId, CancellationToken ct)
+    {
+        var closed = await db.ExamAttempts.Where(a => a.Id == attemptId && a.Status == AttemptStatus.InProgress)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(a => a.Status, AttemptStatus.AutoSubmitted)
                 .SetProperty(a => a.SubmittedAt, a => a.Deadline)
                 .SetProperty(a => a.GradingStatus, GradingStatus.Pending), ct) > 0;
+        // The exam camera stops too (the background job calls the AI service).
+        if (closed)
+            await AiProctoring.AiSessionStops.RequestForAttemptAsync(db, attemptId, AiProctoring.AiSessionStops.TimeUp, clock.UtcNow, ct);
+        return closed;
+    }
 
     // The attempt row lock, taken only while the attempt still accepts answers.
     private async Task<bool> LockOpenAttemptAsync(Guid attemptId, DateTimeOffset now, CancellationToken ct)

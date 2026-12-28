@@ -16,6 +16,10 @@ public sealed record FaceRegistrationResponse(bool Registered, DateTimeOffset? R
     // GET /api/me/face: whether an Academic ID card photo is on file (uploaded by the Admin or by the student). When it is
     // and no face is registered, the client calls POST /api/me/identity-card/use-existing instead of asking for an upload.
     public bool? IdentityCardOnFile { get; init; }
+
+    // GET /api/me/face: the live camera check could not use the registered photo (it needs exactly one clear face), so
+    // the student may upload the card again (POST /api/me/identity-card), although one is registered.
+    public bool? NewPhotoNeeded { get; init; }
 }
 
 // POST /api/exams/{id}/identity-verification. Scores and thresholds are stored but not returned to the student.

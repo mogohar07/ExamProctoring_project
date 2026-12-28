@@ -40,9 +40,34 @@ public sealed record IncidentResponse(
     public decimal? Confidence { get; init; }
 
     public string? EvidenceReference { get; init; }
+
+    // The Examora AI service's warning (null for browser events): its id within the AI session, its own event type and
+    // running warning number, and the copied evidence (GET /api/incidents/{id}/evidence/{kind} when Saved).
+    public string? AiViolationId { get; init; }
+
+    public string? AiEventType { get; init; }
+
+    public int? AiWarningNumber { get; init; }
+
+    public IReadOnlyList<AiProctoring.IncidentEvidence> Evidence { get; init; } = [];
 }
 
-public sealed record IncidentListQuery(string? ExamId, string? AttemptId, string? Decision, int? Page, int? PageSize);
+// StudentId: one student's incidents (with ExamId: per exam and student).
+public sealed record IncidentListQuery(string? ExamId, string? AttemptId, string? Decision, int? Page, int? PageSize, string? StudentId = null);
+
+// One warning of the Examora AI service, as AiIngestService read it.
+public sealed record AiWarningInput(
+    Guid AttemptId,
+    Guid AiSessionId,
+    string ViolationId,
+    Domain.Proctoring.ProctoringEventType Type,
+    string? AiEventType,
+    int? WarningNumber,
+    string? Details,
+    decimal? Confidence,
+    DateTimeOffset? OccurredAt);
+
+public sealed record AiWarningRecorded(Guid? EventId, bool Duplicate, bool TerminatedAtLimit);
 
 public sealed record IncidentListResponse(IReadOnlyList<IncidentResponse> Items, int Page, int PageSize, int TotalCount);
 

@@ -126,7 +126,11 @@ if (swaggerEnabled)
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "ExamProctoring API v1"));
 }
 
-app.UseHttpsRedirection();
+// In Development the AI service on the same machine may send its webhook to the http:// address: Python does not trust the
+// development certificate, and it would not follow a redirect of a POST.
+app.UseWhen(
+    context => !(app.Environment.IsDevelopment() && context.Request.Path.Equals(ExamProctoring.Api.Controllers.AiProctoringController.WebhookPath, StringComparison.OrdinalIgnoreCase)),
+    branch => branch.UseHttpsRedirection());
 app.UseCors(WebExamCorsPolicy);
 app.UseRateLimiter();
 app.UseAuthentication();

@@ -25,6 +25,7 @@ public sealed class ExamService(
     Notifications.NotificationService notifications,
     ExamAssignmentService assignments,
     Identity.IFaceVerificationService faces,
+    AiProctoring.IAiProctoringClient aiProctoring,
     ILogger<ExamService> logger)
 {
     // POST /api/exams (D25, D26). A new Draft exam; its warning limit is copied from the general setting.
@@ -276,7 +277,7 @@ public sealed class ExamService(
                 new Dictionary<string, string[]> { ["assignSubjectStudents"] = [
                     "Assigning all students of a subject this way is no longer supported. A published exam goes to every student enrolled in its course."] });
 
-        if (request.RequireIdentityVerification == true && !faces.IsEnabled)
+        if (request.RequireIdentityVerification == true && !faces.IsEnabled && !aiProctoring.IsEnabled)
             return new AppError(ErrorCodes.ValidationFailed, "One or more fields are invalid.",
                 new Dictionary<string, string[]> { ["requireIdentityVerification"] = [
                     "Face verification is not configured on this server, so an exam cannot require it."] });
@@ -365,7 +366,7 @@ public sealed class ExamService(
         var published = await db.Exams.SingleAsync(e => e.Id == id, cancellationToken);
 
         // An exam nobody could start: it requires the face check, and the check is turned off on this server.
-        if (published.RequireIdentityVerification && !faces.IsEnabled)
+        if (published.RequireIdentityVerification && !faces.IsEnabled && !aiProctoring.IsEnabled)
         {
             await transaction.RollbackAsync(CancellationToken.None);
             return Result<ExamResponse>.Failure(new AppError(ErrorCodes.ExamNotPublishable,

@@ -40,6 +40,9 @@ public sealed record StudentExamResponse(
     // Sprint 2: the student must pass a face check (POST /api/exams/{id}/identity-verification) before starting.
     public bool RequiresIdentityVerification { get; init; }
 
+    // The check is the live camera check of the AI service (POST /api/exams/{id}/pre-exam), not one photo.
+    public bool LiveIdentityCheck { get; init; }
+
     // Details only: the end of the student's latest passed check, while it is still valid; otherwise null.
     public DateTimeOffset? IdentityVerifiedUntil { get; init; }
 }
@@ -114,6 +117,9 @@ public sealed record StudentAttemptResponse(
     public int WarningLimit { get; init; }
 
     public int HeartbeatIntervalSeconds { get; init; }
+
+    // True while the exam camera must stream to the AI service: the page calls POST /api/attempts/{id}/monitoring.
+    public bool AiMonitoring { get; init; }
 }
 
 // PUT /api/attempts/{id}/answers/{questionId}. Revision is the client's counter for this answer: a save with a

@@ -20,6 +20,7 @@ namespace ExamProctoring.Application.Identity;
 public sealed class FaceRegistrationService(
     IAppDbContext db,
     IFaceVerificationService faces,
+    AiProctoring.IAiProctoringClient aiProctoring,
     ISecretProtector protector,
     IIdentityDocumentStore store,
     AuditTrail audit,
@@ -27,15 +28,20 @@ public sealed class FaceRegistrationService(
     ICurrentUser currentUser,
     ILogger<FaceRegistrationService> logger)
 {
+    // Registration works with either AI provider: AiProctoring (the photo is stored as it is and used by the live camera
+    // check) or FaceVerification (the photo is checked before it is stored).
+    private bool IsEnabled => aiProctoring.IsEnabled || faces.IsEnabled;
+
     // GET /api/me/face
     public async Task<Result<FaceRegistrationResponse>> GetMineAsync(CancellationToken ct)
     {
         var me = currentUser.UserId;
         var registration = await db.FaceRegistrations.AsNoTracking().SingleOrDefaultAsync(f => f.UserId == me, ct);
         var cardOnFile = await db.IdentityDocuments.AnyAsync(d => d.UserId == me && d.Kind == IdentityDocumentKind.CollegeId, ct);
-        return Result<FaceRegistrationResponse>.Success(new FaceRegistrationResponse(registration is not null, registration?.RegisteredAt, faces.IsEnabled)
+        return Result<FaceRegistrationResponse>.Success(new FaceRegistrationResponse(registration is not null, registration?.RegisteredAt, IsEnabled)
         {
             IdentityCardOnFile = cardOnFile,
+            NewPhotoNeeded = registration is not null && await IsUnusableAsync(registration, ct),
         });
     }
 
@@ -43,13 +49,26 @@ public sealed class FaceRegistrationService(
     // First-time identity registration before an exam: the AI service checks the card shows one usable face (no liveness:
     // it is a printed photo); then the card is stored as the student's College ID document and its photo becomes the
     // reference face that the live photo is compared with before every exam. Once a reference exists, it cannot be
-    // replaced by the student (409 face_already_registered); an admin can change it.
+    // replaced by the student (409 face_already_registered); an admin can change it. The one exception: the AI service
+    // refused the photo itself in the live camera check, so nobody could ever be verified with it.
     public async Task<Result<FaceRegistrationResponse>> RegisterMyIdentityCardAsync(UploadedFile? photo, CancellationToken ct)
     {
-        if (await db.FaceRegistrations.AnyAsync(f => f.UserId == currentUser.UserId, ct))
+        var registered = await db.FaceRegistrations.AsNoTracking().SingleOrDefaultAsync(f => f.UserId == currentUser.UserId, ct);
+        if (registered is not null && !await IsUnusableAsync(registered, ct))
             return Result<FaceRegistrationResponse>.Failure(AlreadyRegistered());
 
-        return await RegisterAsync(currentUser.UserId, photo, replace: false, ct, fromCard: true, saveCard: true);
+        return await RegisterAsync(currentUser.UserId, photo, replace: registered is not null, ct, fromCard: true, saveCard: true);
+    }
+
+    // Whether the student's latest live camera check with this photo ended because the photo itself is unusable.
+    private async Task<bool> IsUnusableAsync(FaceRegistration registration, CancellationToken ct)
+    {
+        if (!aiProctoring.IsEnabled)
+            return false;
+        var latest = await db.AiSessions.AsNoTracking()
+            .Where(s => s.StudentId == registration.UserId && s.Kind == Domain.Proctoring.AiSessionKind.PreExam && s.CreatedAt > registration.RegisteredAt)
+            .OrderByDescending(s => s.CreatedAt).Select(s => new { s.Status, s.FinalResult }).FirstOrDefaultAsync(ct);
+        return latest is { Status: Domain.Proctoring.AiSessionStatus.Failed } && AiProctoring.AiResults.IsReferenceUnusable(latest.FinalResult);
     }
 
     // POST /api/me/identity-card/use-existing: the Admin already uploaded the student's Academic ID card (College ID
@@ -147,14 +166,18 @@ public sealed class FaceRegistrationService(
     {
         if (FacePhoto.Problem(photo) is { } invalid)
             return Result<FaceRegistrationResponse>.Failure(invalid);
-        if (!faces.IsEnabled)
+        if (!IsEnabled)
             return Result<FaceRegistrationResponse>.Failure(NotConfigured());
 
         var contentType = FacePhoto.Detect(photo!.Content)!;
         FaceAnalysis analysis;
         try
         {
-            analysis = await faces.AnalyzeAsync(new FaceImage(contentType, photo.Content), ct, fromDocument: fromCard);
+            // The Examora AI service has no separate photo check: it reads the reference photo during the student's
+            // pre-exam camera check, and that check cannot pass (setup_error) when the photo has no usable face.
+            analysis = aiProctoring.IsEnabled
+                ? new FaceAnalysis(true, 1, [], null, null, null, null)
+                : await faces.AnalyzeAsync(new FaceImage(contentType, photo.Content), ct, fromDocument: fromCard);
         }
         catch (FaceServiceUnavailableException exception)
         {
@@ -271,7 +294,7 @@ public sealed class FaceRegistrationService(
     }
 
     private FaceRegistrationResponse Describe(FaceRegistration? registration) =>
-        new(registration is not null, registration?.RegisteredAt, faces.IsEnabled)
+        new(registration is not null, registration?.RegisteredAt, IsEnabled)
         {
             RegisteredBySelf = registration is null ? null : registration.RegisteredById == registration.UserId,
             QualityScore = registration?.QualityScore,

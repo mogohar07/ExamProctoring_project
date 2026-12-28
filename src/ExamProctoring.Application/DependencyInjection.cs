@@ -45,6 +45,10 @@ public static class DependencyInjection
         services.AddScoped<Ai.StarterCodeService>();
         services.AddScoped<Proctoring.ProctoringService>();
         services.AddScoped<Proctoring.CollusionService>();
+        services.AddScoped<AiProctoring.AiIngestService>();
+        services.AddScoped<AiProctoring.AiProctoringService>();
+        services.AddScoped<AiProctoring.AiWebhookService>();
+        services.AddScoped<AiProctoring.AiProctoringJobs>();
         services.AddScoped<Identity.FaceRegistrationService>();
         services.AddScoped<Identity.IdentityVerificationService>();
         services.AddScoped<Practice.PracticeService>();

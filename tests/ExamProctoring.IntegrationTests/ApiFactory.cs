@@ -48,6 +48,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     // The AI team's face service stand-in (off unless a test turns it on).
     public FakeFaceService Faces { get; } = new();
 
+    // The Examora AI service stand-in (off unless a test turns it on). Tests run AiProctoringJobs themselves: the worker
+    // does nothing here, because AiProctoring:Enabled stays false.
+    public FakeAiProctoringClient AiProctoring { get; } = new();
+
+    // The webhook secret of this test run: nothing in source or configuration.
+    internal static readonly string AiWebhookSecret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
     // The practice question generator stand-in (off unless a test turns it on).
     public FakePracticeGenerator Practice { get; } = new();
 
@@ -73,6 +80,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Cors:WebExamOrigins:0", WebOrigin);
         builder.UseSetting("StudentAccounts:UniversityDomain", UniversityDomain);
         builder.UseSetting("StudentAccounts:NationalIdHashKey", TestNationalIdHashKey);
+        builder.UseSetting("AiProctoring:Instances:0:Url", FakeAiProctoringClient.First);
+        builder.UseSetting("AiProctoring:Instances:0:WsUrl", "ws://ai-1.test");
+        builder.UseSetting("AiProctoring:Instances:1:Url", FakeAiProctoringClient.Second);
+        builder.UseSetting("AiProctoring:Instances:1:WsUrl", "ws://ai-2.test");
+        builder.UseSetting("AiProctoring:WebhookSecret", AiWebhookSecret);
         builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, TestClientIpStartupFilter>());
 
         // Test-only endpoints (TestSupport/AuthorizationProbeController) that exercise the authorization policies.
@@ -91,6 +103,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 CodeRunner.Enabled ? CodeRunner : new ExamProctoring.Infrastructure.CodeExecution.DisabledCodeRunner());
             services.AddScoped<ExamProctoring.Application.Identity.IFaceVerificationService>(_ =>
                 Faces.Enabled ? Faces : new ExamProctoring.Infrastructure.Ai.DisabledFaceVerificationService());
+            services.AddSingleton<ExamProctoring.Application.AiProctoring.IAiProctoringClient>(AiProctoring);
             services.AddScoped<ExamProctoring.Application.Practice.IPracticeQuestionGenerator>(_ =>
                 Practice.Enabled ? Practice : new ExamProctoring.Infrastructure.Ai.DisabledPracticeGenerator());
             // Tests run generation passes themselves (PracticeGenerationService), so no background pass races with them.

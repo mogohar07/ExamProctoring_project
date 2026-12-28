@@ -22,6 +22,7 @@ The API never applies migrations by itself. Apply them explicitly, after a backu
 | `20261206091823_AddAcademicIdentityAndImportHistory` | **Phase 11.** Academic identity on accounts, import history, email confirmation, enrollment status. Additive only. See below. **Not applied to any real database yet.** |
 | `20261206141940_AddCourseExamDistribution` | **Phase 12.** Exams go to every student actively enrolled in their course. Data only (Draft exams get `AccessMode = CourseEnrollment`), no schema change. See below. **Not applied to any real database yet.** |
 | `20261206150709_AddProctoringEvidence` | **Phase 13.** AI detections keep the service's confidence and evidence reference: two nullable columns on `ProctoringEvents`. Additive only. See below. **Not applied to any real database yet.** |
+| `20261228022226_AddAiProctoringSessions` | The Examora AI service: tables `AiSessions`, `AiWebhookDeliveries`, `AiEvidenceFiles` and four nullable columns on `ProctoringEvents`. Additive only. See below. **Not applied to any real database yet.** |
 
 ### AddAccountsAcademicsAndExamAuthoring (additive only)
 
@@ -386,6 +387,22 @@ both columns "will be added" and the row counts; the idempotent script ran twice
 changed nothing, one history row); the report afterwards showed "already applied", both columns present and the same
 counts, with no event holding a value in the new columns; `dotnet ef migrations has-pending-model-changes` reported no
 difference. The full integration suite (894 tests) runs against this migration.
+
+### AddAiProctoringSessions (additive only)
+
+Migration `20261228022226_AddAiProctoringSessions` (the Examora AI service, `EXAMORA_AI_INTEGRATION.md`).
+
+- New tables `AiSessions` (unique session id; deleted with its exam, as identity checks are; FKs to the student, the
+  attempt and the instructor who reset it without cascade), `AiWebhookDeliveries` (one row per delivery id) and `AiEvidenceFiles` (deleted with their event).
+- New nullable columns on `ProctoringEvents`: `AiSessionId`, `AiViolationId`, `AiEventType`, `AiWarningNumber`, a unique
+  index on (`AiSessionId`, `AiViolationId`) for rows that have both, and a foreign key to `AiSessions`.
+- No data step. Existing events keep NULL. `Down` removes only what `Up` added.
+- Idempotent script: `docs/migrations/20261228_AddAiProctoringSessions.sql`. Read-only impact report:
+  `docs/migrations/20261228_AddAiProctoringSessions_impact_report.sql`.
+
+Verified 2026-12-28 on a disposable database only (local Docker SQL Server): the report showed "not applied"; the script
+ran twice in a row with no errors (one history row); the report then showed everything present; `Down` ran without errors;
+`has-pending-model-changes` reported no difference.
 
 ## Applying (Windows, development database)
 

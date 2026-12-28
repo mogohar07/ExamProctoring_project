@@ -1182,6 +1182,204 @@ namespace ExamProctoring.Infrastructure.Persistence.Migrations
                     b.ToTable("PracticeExams");
                 });
 
+            modelBuilder.Entity("ExamProctoring.Domain.Proctoring.AiEvidenceFile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AiSessionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ContentType")
+                        .HasMaxLength(50)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(50)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("ProctoringEventId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("QueuedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("SavedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<long?>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("StorageKey")
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<int>("Tries")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ViolationId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AiSessionId");
+
+                    b.HasIndex("ProctoringEventId", "Kind")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "NextAttemptAt");
+
+                    b.ToTable("AiEvidenceFiles");
+                });
+
+            modelBuilder.Entity("ExamProctoring.Domain.Proctoring.AiSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("AttemptId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("Attempts")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ClientTokenProtected")
+                        .HasMaxLength(2000)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(2000)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("ExamId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("FinalResult")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("InstanceUrl")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<DateTimeOffset?>("LastCheckedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("PreExamSessionId")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<DateTimeOffset?>("ResetAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("ResetById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("SessionId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("StopReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTimeOffset?>("StopRequestedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("WsUrl")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttemptId");
+
+                    b.HasIndex("ExamId");
+
+                    b.HasIndex("ResetById");
+
+                    b.HasIndex("SessionId")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "LastCheckedAt");
+
+                    b.HasIndex("StudentId", "ExamId", "Kind", "CreatedAt");
+
+                    b.ToTable("AiSessions");
+                });
+
+            modelBuilder.Entity("ExamProctoring.Domain.Proctoring.AiWebhookDelivery", b =>
+                {
+                    b.Property<string>("DeliveryId")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("Event")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<DateTimeOffset>("ReceivedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("SessionId")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.HasKey("DeliveryId");
+
+                    b.HasIndex("ReceivedAt");
+
+                    b.ToTable("AiWebhookDeliveries");
+                });
+
             modelBuilder.Entity("ExamProctoring.Domain.Proctoring.ProctoringConsent", b =>
                 {
                     b.Property<Guid>("ExamId")
@@ -1205,6 +1403,22 @@ namespace ExamProctoring.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AiEventType")
+                        .HasMaxLength(40)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<Guid?>("AiSessionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AiViolationId")
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<int?>("AiWarningNumber")
+                        .HasColumnType("int");
 
                     b.Property<Guid>("AttemptId")
                         .HasColumnType("uniqueidentifier");
@@ -1264,6 +1478,10 @@ namespace ExamProctoring.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("DecidedById");
+
+                    b.HasIndex("AiSessionId", "AiViolationId")
+                        .IsUnique()
+                        .HasFilter("[AiSessionId] IS NOT NULL AND [AiViolationId] IS NOT NULL");
 
                     b.HasIndex("AttemptId", "ReceivedAt");
 
@@ -2046,6 +2264,46 @@ namespace ExamProctoring.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("ExamProctoring.Domain.Proctoring.AiEvidenceFile", b =>
+                {
+                    b.HasOne("ExamProctoring.Domain.Proctoring.AiSession", null)
+                        .WithMany()
+                        .HasForeignKey("AiSessionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ExamProctoring.Domain.Proctoring.ProctoringEvent", null)
+                        .WithMany()
+                        .HasForeignKey("ProctoringEventId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ExamProctoring.Domain.Proctoring.AiSession", b =>
+                {
+                    b.HasOne("ExamProctoring.Domain.Attempts.ExamAttempt", null)
+                        .WithMany()
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ExamProctoring.Domain.Exams.Exam", null)
+                        .WithMany()
+                        .HasForeignKey("ExamId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("ExamProctoring.Domain.Users.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("ResetById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ExamProctoring.Domain.Users.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ExamProctoring.Domain.Proctoring.ProctoringConsent", b =>
                 {
                     b.HasOne("ExamProctoring.Domain.Exams.Exam", null)
@@ -2063,6 +2321,11 @@ namespace ExamProctoring.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("ExamProctoring.Domain.Proctoring.ProctoringEvent", b =>
                 {
+                    b.HasOne("ExamProctoring.Domain.Proctoring.AiSession", null)
+                        .WithMany()
+                        .HasForeignKey("AiSessionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ExamProctoring.Domain.Attempts.ExamAttempt", null)
                         .WithMany()
                         .HasForeignKey("AttemptId")

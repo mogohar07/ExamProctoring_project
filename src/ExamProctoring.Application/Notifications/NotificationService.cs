@@ -116,6 +116,23 @@ public sealed class NotificationService(
                 $"A student's attempt was ended after {warnings} proctoring warning(s). Review its incidents.", row.ExamId, attemptId)).ToList();
         });
 
+    // The Examora AI service lost a student's exam monitoring (the camera stream did not come back, or the AI service
+    // restarted). Sent to every instructor who manages the exam, at most once per attempt in 10 minutes.
+    public Task AiMonitoringLostAsync(Guid attemptId) =>
+        SafelyAsync(NotificationTypes.AiMonitoringLost, async () =>
+        {
+            var since = clock.UtcNow.AddMinutes(-10);
+            if (await db.Notifications.AnyAsync(n => n.AttemptId == attemptId && n.Type == NotificationTypes.AiMonitoringLost && n.CreatedAt > since))
+                return [];
+            var row = await AttemptWithExamAsync(attemptId);
+            if (row is null)
+                return [];
+            var instructors = await InstructorExamScope.InstructorsOf(db, row.ExamId).ToListAsync(CancellationToken.None);
+            return instructors.Select(id => New(id, NotificationTypes.AiMonitoringLost, $"Exam monitoring lost: {row.Title}",
+                "The AI camera monitoring of a student's attempt stopped (the camera did not reconnect, or the AI service restarted). Review the attempt's incidents.",
+                row.ExamId, attemptId)).ToList();
+        });
+
     // Once per attempt: a submitted attempt has answers that wait for the instructor (essays, or code answers that the
     // code-execution service cannot score). Sent to every instructor who may grade it: the course's current instructors,
     // or the creator of an exam with no course (Q8, Q17).

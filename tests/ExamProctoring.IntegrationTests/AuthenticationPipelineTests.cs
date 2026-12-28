@@ -257,8 +257,9 @@ public sealed class AuthenticationPipelineTests(ApiFactory factory)
 
         // §6.7: register, login, refresh, password recovery, account activation (TL-A), email confirmation (U-9, Phase 11)
         // and the health check, plus the Development OpenAPI document. Resending a confirmation email needs a token.
+        // The AI service's webhook carries no token: its HMAC signature is checked instead (EXAMORA_AI_INTEGRATION.md §5).
         Assert.Equal(
-            new[] { "api/auth/activate", "api/auth/confirm-email", "api/auth/forgot-password", "api/auth/login", "api/auth/refresh", "api/auth/register", "api/auth/reset-password",
+            new[] { "api/ai/events", "api/auth/activate", "api/auth/confirm-email", "api/auth/forgot-password", "api/auth/login", "api/auth/refresh", "api/auth/register", "api/auth/reset-password",
                 "health", "openapi/{documentName}.json" },
             anonymous);
     }

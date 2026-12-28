@@ -40,6 +40,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<ProctoringConsent> ProctoringConsents => Set<ProctoringConsent>();
 
+    public DbSet<AiSession> AiSessions => Set<AiSession>();
+
+    public DbSet<AiWebhookDelivery> AiWebhookDeliveries => Set<AiWebhookDelivery>();
+
+    public DbSet<AiEvidenceFile> AiEvidenceFiles => Set<AiEvidenceFile>();
+
     public DbSet<Notification> Notifications => Set<Notification>();
 
     public DbSet<EmailOutboxMessage> EmailOutbox => Set<EmailOutboxMessage>();

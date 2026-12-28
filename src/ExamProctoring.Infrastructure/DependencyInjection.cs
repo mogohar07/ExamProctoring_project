@@ -173,6 +173,15 @@ public static class DependencyInjection
                 ? sp.GetRequiredService<AiServiceFaceVerification>()
                 : new DisabledFaceVerificationService());
 
+        // The Examora AI service (docs/EXAMORA_AI_INTEGRATION.md): pre-exam verification and exam monitoring. Off unless
+        // AiProctoring:Enabled is true. Redirects are refused so that the API key is never sent to another address.
+        services.AddOptions<Application.AiProctoring.AiProctoringOptions>()
+            .BindConfiguration(Application.AiProctoring.AiProctoringOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<Application.AiProctoring.AiProctoringOptions>, AiProctoringOptionsValidator>();
+        services.AddHttpClient<Application.AiProctoring.IAiProctoringClient, ExamoraAiClient>(http => http.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+        services.AddHostedService<Proctoring.AiProctoringWorker>();
+
         // Sprint 3 AI self-assessment: lecture text extraction (PDF, Word) and practice question generation. Disabled
         // unless PracticeGeneration:Provider is AiService or Anthropic; never switched automatically (Anthropic costs money).
         services.AddSingleton<Application.Practice.ILectureTextExtractor, Practice.LectureTextExtractor>();

@@ -49,6 +49,13 @@ public interface IAppDbContext
 
     DbSet<ProctoringConsent> ProctoringConsents { get; }
 
+    // The Examora AI service: its sessions, the webhook deliveries already received, and the copied evidence files.
+    DbSet<AiSession> AiSessions { get; }
+
+    DbSet<AiWebhookDelivery> AiWebhookDeliveries { get; }
+
+    DbSet<AiEvidenceFile> AiEvidenceFiles { get; }
+
     DbSet<Notification> Notifications { get; }
 
     // Emails waiting to be sent, and the record of sent ones (the email outbox).
