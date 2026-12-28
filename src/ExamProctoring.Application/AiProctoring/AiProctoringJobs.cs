@@ -17,6 +17,7 @@ public sealed class AiProctoringJobs(
     IAppDbContext db,
     IAiProctoringClient client,
     AiIngestService ingest,
+    PreExamAttempts preExamAttempts,
     ISecretProtector protector,
     IIdentityDocumentStore store,
     IOptions<AiProctoringOptions> options,
@@ -141,7 +142,7 @@ public sealed class AiProctoringJobs(
     {
         try
         {
-            var state = await client.GetSessionAsync(session.InstanceUrl, session.SessionId, ct);
+            var state = await preExamAttempts.ReadAsync(session, ct);
             if (session.Kind == AiSessionKind.Monitoring)
             {
                 foreach (var violation in await client.ViolationsAsync(session.InstanceUrl, session.SessionId, ct))

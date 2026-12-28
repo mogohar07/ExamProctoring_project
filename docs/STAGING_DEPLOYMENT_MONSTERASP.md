@@ -99,8 +99,8 @@ The API never applies migrations itself.
    missing steps, so running it again is safe. *Found on 2026-12-07:* use the database page → **Import SQL** → "Upload SQL
    file" → "Import SQL file" (it handles the script's `GO` lines; the first import took 1 second). SSMS from outside does
    not connect while the database's remote access is off (port 1433 closed), and the panel's Adminer cannot run `GO`.
-3. Check: `SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId` lists all 17 migrations, the last being
-   `20261228022226_AddAiProctoringSessions`.
+3. Check: `SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId` lists all 18 migrations, the last being
+   `20261228225322_AddSystemSettings`.
 
 If the staging database already exists with data from an earlier deployment, run each phase's read-only impact report
 in `docs/migrations/` first (Phases 8 to 13) and read `DATABASE_MIGRATIONS.md`: Phase 12 switches every Draft exam to the

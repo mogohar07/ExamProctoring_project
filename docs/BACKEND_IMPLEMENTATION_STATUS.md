@@ -251,8 +251,8 @@ Problem Details (Phases 1–8).
 ## The Examora AI service (2026-12-28)
 
 The AI team rebuilt its service as FastAPI (<https://github.com/AhmedAshraf7007/examora>, commit `952c5f7`). The backend
-only calls it. **Off by default** (`AiProctoring:Enabled`). Not deployed; the migration is not applied to any real
-database. Everything about it: `EXAMORA_AI_INTEGRATION.md`.
+only calls it. **Off by default** (`AiProctoring:Enabled`). On staging since 2026-12-28 (migration applied by the owner),
+with the AI service on the owner's computer. Everything about it: `EXAMORA_AI_INTEGRATION.md`.
 
 | Item | Status |
 |---|---|
@@ -261,11 +261,12 @@ database. Everything about it: `EXAMORA_AI_INTEGRATION.md`.
 | Warnings | Done. Signed webhook `POST /api/ai/events`; one warning per AI violation, counted towards the exam's own `warningLimit`. |
 | Evidence | Done. Screenshot and video copied to the private, encrypted store; `GET /api/incidents/{id}/evidence/{kind}` for the exam's instructors, audited. |
 | Missed webhooks, restarts | Done. Active sessions are read about once a minute; a forgotten one is `Lost` and the instructor is alerted. |
+| Number of attempts before the exam | Done (2026-12-28). An Admin sets it: `GET`/`PUT /api/admin/settings` (1 to 10, default 3). Enforced by the backend, because the AI service's own 3 cannot be changed. |
 | Reset of a blocked student | Done. `POST /api/exams/{id}/students/{studentId}/pre-exam/reset`, audited. |
-| Migration `20261228022226_AddAiProctoringSessions` | Additive only. Idempotent script and read-only impact report in `docs/migrations/`. Verified on disposable databases only. |
+| Migration `20261228022226_AddAiProctoringSessions` | Additive only. Idempotent script and read-only impact report in `docs/migrations/`. |
+| Migration `20261228225322_AddSystemSettings` | Additive only. Idempotent script and read-only impact report in `docs/migrations/`. Verified on disposable databases only; not applied to a real database yet. |
 
-**Not tested:** a real person in front of a real camera, several students or AI instances at the same time, HTTPS/WSS and
-staging. The full list is in `EXAMORA_AI_INTEGRATION.md` §9.
+**Not tested:** a real person in front of a real camera, several students or AI instances at the same time, HTTPS/WSS. The full list is in `EXAMORA_AI_INTEGRATION.md` §9.
 
 Known problem, older than this work and not changed here: deleting an unpublished exam after a student accepted the
 proctoring consent fails with 500, because `FK_ProctoringConsents_Exams_ExamId` does not cascade.
@@ -280,7 +281,8 @@ proctoring consent fails with 500, because `FK_ProctoringConsents_Exams_ExamId` 
 yet), `20261206091823_AddAcademicIdentityAndImportHistory` (additive only; not applied to a real database yet),
 `20261206141940_AddCourseExamDistribution` (data only; not applied to a real database yet),
 `20261206150709_AddProctoringEvidence` (additive only; not applied to a real database yet),
-`20261228022226_AddAiProctoringSessions` (additive only; not applied to a real database yet). See
+`20261228022226_AddAiProctoringSessions` (additive only; applied to staging on 2026-12-28),
+`20261228225322_AddSystemSettings` (additive only; not applied to a real database yet). See
 `DATABASE_MIGRATIONS.md`.
 
 ## Product decisions taken (can be changed)
@@ -365,8 +367,8 @@ No production configuration was changed.
 Run: `dotnet test ExamProctoring.slnx` with `EXAMPROCTORING_TEST_CONNECTION` pointing to a disposable database (the
 integration tests drop and recreate it).
 
-Latest run (2026-12-28, after the Examora AI service): 814 unit tests and 928 integration tests, all passing, twice
-(2026-12-11, after FR-31: 784 and 898; before FR-31, after the staging fixes: 773 and 896; after Phase 13: 773 and
+Latest run (2026-12-28, after the attempts setting): 819 unit tests and 943 integration tests, all passing, twice
+(2026-12-28, after the Examora AI service: 814 and 928; 2026-12-11, after FR-31: 784 and 898; before FR-31, after the staging fixes: 773 and 896; after Phase 13: 773 and
 894; after Phase 12: 773
 and 890; after Phase 11: 773 and 885; 2026-12-05,
 after Phase 10: 733 and 874; after baseline Phases 8 and 9 and decision D5: 729 and 841; 2026-12-04, after Phases 8 and 9: 715 and 840; 2026-12-02, after Sprint 1–3 phase 7: 699 and 816; after phase 6:

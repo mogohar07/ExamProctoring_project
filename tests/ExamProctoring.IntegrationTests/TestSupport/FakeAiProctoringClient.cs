@@ -70,21 +70,23 @@ public sealed class FakeAiProctoringClient : IAiProctoringClient
             true, session.LastStatus, session.LastAttempt, session.Final is null ? null : Element(session.Final)));
     }
 
-    public Task ProctorResetAsync(string instanceUrl, string sessionId, CancellationToken ct)
+    // As the real service: only a blocked session is reset, and its last status keeps saying "blocked, attempt 3" until the
+    // next frame (FakeAiSession.Frame).
+    public Task<bool> ProctorResetAsync(string instanceUrl, string sessionId, CancellationToken ct)
     {
         var session = Find(instanceUrl, sessionId);
         if (session.Final is not null)
             throw new AiServiceException(409, AiErrorCodes.SessionFinished, "finished");
-        session.Resets++;
-        session.LastStatus = "in_progress";
-        return Task.CompletedTask;
+        return Task.FromResult(session.Reset());
     }
 
     public Task<JsonElement> StopAsync(string instanceUrl, string sessionId, string reason, CancellationToken ct)
     {
         var session = Find(instanceUrl, sessionId);
         session.StopReasons.Add(reason);
-        session.Final ??= session.MonitoringFinal("stopped");
+        session.Final ??= session.Kind == AiSessionKind.PreExam
+            ? session.PreExamFinal(passed: false, attempts: session.Checks)
+            : session.MonitoringFinal("stopped");
         return Task.FromResult(Element(session.Final));
     }
 
@@ -153,6 +155,39 @@ public sealed class FakeAiSession(string instanceUrl, AiSessionIds ids, AiSessio
     public string? LastStatus { get; set; } = "in_progress";
 
     public int? LastAttempt { get; set; }
+
+    // The rule of the real service: three failed attempts, then blocked until a proctor reset.
+    public const int AttemptsBeforeBlock = 3;
+
+    // Every failed attempt of the session, also those before a reset (the final result counts them all).
+    public int Checks { get; private set; }
+
+    private int _attempts;
+
+    // The student fails one attempt and the browser sends the next frame.
+    public void FailOne()
+    {
+        if (_attempts == AttemptsBeforeBlock)
+            throw new InvalidOperationException("A blocked session starts no attempt.");
+        _attempts++;
+        Checks++;
+        Frame();
+    }
+
+    public void Frame()
+    {
+        LastStatus = _attempts == AttemptsBeforeBlock ? "blocked" : "in_progress";
+        LastAttempt = _attempts;
+    }
+
+    public bool Reset()
+    {
+        if (_attempts != AttemptsBeforeBlock)
+            return false;
+        _attempts = 0;
+        Resets++;
+        return true;
+    }
 
     public JsonObject? Final { get; set; }
 

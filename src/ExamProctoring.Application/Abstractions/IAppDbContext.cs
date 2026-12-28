@@ -6,6 +6,7 @@ using ExamProctoring.Domain.Identity;
 using ExamProctoring.Domain.Notifications;
 using ExamProctoring.Domain.Practice;
 using ExamProctoring.Domain.Proctoring;
+using ExamProctoring.Domain.Settings;
 using ExamProctoring.Domain.Users;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -80,6 +81,9 @@ public interface IAppDbContext
     DbSet<PracticeAttempt> PracticeAttempts { get; }
 
     DbSet<AuditLogEntry> AuditLog { get; }
+
+    // The values an Admin can change while the site runs.
+    DbSet<SystemSetting> SystemSettings { get; }
 
     // Subjects, groups and their members.
     DbSet<Subject> Subjects { get; }

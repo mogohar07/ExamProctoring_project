@@ -22,6 +22,7 @@ public sealed class AiProctoringService(
     IAppDbContext db,
     IAiProctoringClient client,
     AiIngestService ingest,
+    PreExamAttempts preExamAttempts,
     StudentExamService studentExams,
     ProctoringService proctoring,
     ISecretProtector protector,
@@ -70,9 +71,9 @@ public sealed class AiProctoringService(
                 return Result<AiConnectionResponse>.Success(again);
             latest = current;
         }
-        if (latest is { Status: AiSessionStatus.Blocked, ResetAt: null })
+        if (latest is not null && (await CountAsync(latest, ct)).Blocked)
             return Failure(new AppError(ErrorCodes.PreExamBlocked,
-                "The identity verification is blocked after 3 failed attempts. Ask the exam supervisor to reset it."));
+                "The identity verification is blocked: every attempt was used. Ask the exam supervisor to allow new attempts."));
 
         var since = now.AddHours(-1);
         if (await db.AiSessions.CountAsync(s => s.StudentId == me && s.ExamId == id && s.Kind == AiSessionKind.PreExam && s.CreatedAt > since, ct)
@@ -110,29 +111,9 @@ public sealed class AiProctoringService(
             return Result<PreExamStatusResponse>.Failure(NotConfigured());
 
         var session = await LatestPreExamAsync(me, id, ct);
-        string? liveStatus = null;
-        if (session is { Status: AiSessionStatus.Active })
-        {
-            try
-            {
-                var state = await client.GetSessionAsync(session.InstanceUrl, session.SessionId, ct);
-                if (state.Final is { } final)
-                    await ingest.ApplyPreExamFinalAsync(session, final, ct);
-                else
-                    liveStatus = state.LastStatus;
-                if (state.LastAttempt is { } attempt)
-                    session.Attempts = attempt;
-            }
-            catch (AiServiceException exception) when (exception.Status == 404)
-            {
-                await ingest.MarkLostAsync(session, "the AI service no longer knows the verification", ct);
-            }
-            catch (AiServiceException exception)
-            {
-                logger.LogWarning("Pre-exam status of {SessionId} could not be read: {Code}.", session.SessionId, exception.Code);
-                return Result<PreExamStatusResponse>.Failure(Unavailable());
-            }
-        }
+        if (session is { Status: AiSessionStatus.Active } && await RefreshAsync(session, ct) is null)
+            return Result<PreExamStatusResponse>.Failure(Unavailable());
+        var (used, limit, blocked) = session is null ? (0, await preExamAttempts.LimitAsync(ct), false) : await CountAsync(session, ct);
 
         var now = clock.UtcNow;
         var verifiedUntil = await db.IdentityVerifications
@@ -141,9 +122,9 @@ public sealed class AiProctoringService(
         var status = session?.Status switch
         {
             null => "none",
-            AiSessionStatus.Active => liveStatus == "blocked" ? "blocked" : "active",
+            AiSessionStatus.Active => "active",
             AiSessionStatus.Passed => "passed",
-            AiSessionStatus.Blocked when session.ResetAt is null => "blocked",
+            _ when blocked => "blocked",
             AiSessionStatus.Lost => "lost",
             // The registered photo needs exactly one clear face: the student uploads the card again (POST /api/me/identity-card).
             AiSessionStatus.Failed when AiResults.IsReferenceUnusable(session.FinalResult) => "photo_unusable",
@@ -151,7 +132,7 @@ public sealed class AiProctoringService(
             _ => "failed",
         };
         return Result<PreExamStatusResponse>.Success(
-            new PreExamStatusResponse(status, verifiedUntil is not null, verifiedUntil, session?.Attempts, Options.PreExamMaxAttempts));
+            new PreExamStatusResponse(status, verifiedUntil is not null, verifiedUntil, used, limit));
     }
 
     // POST /api/attempts/{id}/monitoring: Program 2 for an open attempt, only after a passed pre-exam of the same student
@@ -215,8 +196,8 @@ public sealed class AiProctoringService(
 
     // ---- Staff (the exam's instructors) ----
 
-    // POST /api/exams/{examId}/students/{studentId}/pre-exam/reset: new attempts after a blocked verification. On an
-    // active AI session this is the AI's proctor reset; on a finished blocked one the student may start a new session.
+    // POST /api/exams/{examId}/students/{studentId}/pre-exam/reset: new attempts after a blocked verification. The student
+    // may then start a new session, and the count starts from 0.
     public async Task<Result<PreExamResetResponse>> ResetPreExamAsync(string examId, string studentId, CancellationToken ct)
     {
         var me = currentUser.UserId;
@@ -228,27 +209,12 @@ public sealed class AiProctoringService(
         if (!client.IsEnabled)
             return Result<PreExamResetResponse>.Failure(NotConfigured());
 
+        // Read first: the student may have used the last attempt a moment ago.
+        if (session.Status == AiSessionStatus.Active && await RefreshAsync(session, ct) is null)
+            return Result<PreExamResetResponse>.Failure(Unavailable());
         var reset = false;
-        if (session.Status == AiSessionStatus.Active)
+        if ((await CountAsync(session, ct)).Blocked || session is { Status: AiSessionStatus.Blocked, ResetAt: null })
         {
-            try
-            {
-                await client.ProctorResetAsync(session.InstanceUrl, session.SessionId, ct);
-                reset = true;
-            }
-            catch (AiServiceException exception) when (exception.Code == AiErrorCodes.SessionFinished || exception.Status == 404)
-            {
-                // It finished meanwhile: read it, then reset the stored result below.
-                session = await RefreshAsync(session, ct) ?? session;
-            }
-            catch (AiServiceException exception)
-            {
-                return Result<PreExamResetResponse>.Failure(Map(exception, "reset"));
-            }
-        }
-        if (session.Status is AiSessionStatus.Blocked && session.ResetAt is null)
-        {
-            // Only a finished session is marked: after a reset of an active one the student may fail and be blocked again.
             var now = clock.UtcNow;
             reset = await db.AiSessions.Where(s => s.Id == session.Id && s.ResetAt == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.ResetAt, now).SetProperty(x => x.ResetById, me), ct) > 0;
@@ -316,12 +282,31 @@ public sealed class AiProctoringService(
         db.AiSessions.Where(s => s.StudentId == studentId && s.ExamId == examId && s.Kind == AiSessionKind.PreExam)
             .OrderByDescending(s => s.CreatedAt).FirstOrDefaultAsync(ct);
 
-    // Reads an active session from the AI service and applies a final result. Null when the service cannot be reached.
+    // The attempts used and allowed at the face check, and whether the student needs a staff reset. The setting may have
+    // changed since the student's latest session ended: raised, a blocked student goes on with the attempts that are left;
+    // lowered, a session that failed with too many attempts becomes blocked, so that the instructor sees it.
+    private async Task<(int Used, int Limit, bool Blocked)> CountAsync(AiSession latest, CancellationToken ct)
+    {
+        var limit = await preExamAttempts.LimitAsync(ct);
+        var used = latest.Status == AiSessionStatus.Passed
+            ? latest.Attempts ?? 0
+            : await preExamAttempts.UsedAsync(latest.StudentId, latest.ExamId, null, ct);
+        var blocked = latest.Status is AiSessionStatus.Failed or AiSessionStatus.Blocked or AiSessionStatus.Lost && used >= limit;
+        if (blocked && latest.Status != AiSessionStatus.Blocked)
+        {
+            await db.AiSessions.Where(s => s.Id == latest.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, AiSessionStatus.Blocked), ct);
+            latest.Status = AiSessionStatus.Blocked;
+        }
+        return (used, limit, blocked);
+    }
+
+    // Reads an active session from the AI service, applies the attempt limit and a final result. Null when the service
+    // cannot be reached.
     private async Task<AiSession?> RefreshAsync(AiSession session, CancellationToken ct)
     {
         try
         {
-            var state = await client.GetSessionAsync(session.InstanceUrl, session.SessionId, ct);
+            var state = await preExamAttempts.ReadAsync(session, ct);
             if (state.Final is { } final)
             {
                 if (session.Kind == AiSessionKind.PreExam)

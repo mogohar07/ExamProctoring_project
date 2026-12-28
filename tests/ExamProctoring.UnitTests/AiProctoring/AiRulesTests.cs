@@ -89,12 +89,18 @@ public sealed class AiRulesTests
     }
 
     [Theory]
-    [InlineData(1, AiSessionStatus.Failed)]
-    [InlineData(2, AiSessionStatus.Failed)]
-    [InlineData(3, AiSessionStatus.Blocked)]
-    [InlineData(4, AiSessionStatus.Blocked)]
-    public void FailedPreExam_IsBlockedOnceEveryAttemptIsUsed(int attempts, AiSessionStatus expected) =>
-        Assert.Equal(expected, AiResults.FailedPreExamStatus(Json(Final("failed", "false", "false", attempts: attempts)), 3));
+    [InlineData(false, 0, 3, AiSessionStatus.Failed)]
+    [InlineData(false, 2, 3, AiSessionStatus.Failed)]
+    [InlineData(false, 3, 3, AiSessionStatus.Blocked)]
+    [InlineData(false, 1, 1, AiSessionStatus.Blocked)]
+    [InlineData(false, 4, 5, AiSessionStatus.Failed)]
+    [InlineData(false, 6, 5, AiSessionStatus.Blocked)]
+    // The last allowed attempt may pass; one over the limit does not count.
+    [InlineData(true, 1, 1, AiSessionStatus.Passed)]
+    [InlineData(true, 5, 5, AiSessionStatus.Passed)]
+    [InlineData(true, 3, 2, AiSessionStatus.Blocked)]
+    public void PreExamOutcome_FollowsTheAttemptLimit(bool passed, int used, int limit, AiSessionStatus expected) =>
+        Assert.Equal(expected, AiResults.PreExamOutcome(passed, used, limit));
 
     [Theory]
     [InlineData("phone_detection", ProctoringEventType.PhoneDetected)]

@@ -1265,6 +1265,9 @@ namespace ExamProctoring.Infrastructure.Persistence.Migrations
                     b.Property<int?>("Attempts")
                         .HasColumnType("int");
 
+                    b.Property<int>("AttemptsBeforeReset")
+                        .HasColumnType("int");
+
                     b.Property<string>("ClientTokenProtected")
                         .HasMaxLength(2000)
                         .IsUnicode(false)
@@ -1486,6 +1489,31 @@ namespace ExamProctoring.Infrastructure.Persistence.Migrations
                     b.HasIndex("AttemptId", "ReceivedAt");
 
                     b.ToTable("ProctoringEvents");
+                });
+
+            modelBuilder.Entity("ExamProctoring.Domain.Settings.SystemSetting", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(100)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("UpdatedById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Key");
+
+                    b.HasIndex("UpdatedById");
+
+                    b.ToTable("SystemSettings");
                 });
 
             modelBuilder.Entity("ExamProctoring.Domain.Users.AccountActivationToken", b =>
@@ -2336,6 +2364,15 @@ namespace ExamProctoring.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("DecidedById")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("ExamProctoring.Domain.Settings.SystemSetting", b =>
+                {
+                    b.HasOne("ExamProctoring.Domain.Users.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UpdatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ExamProctoring.Domain.Users.AccountActivationToken", b =>

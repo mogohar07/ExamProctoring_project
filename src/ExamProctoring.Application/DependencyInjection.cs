@@ -45,6 +45,8 @@ public static class DependencyInjection
         services.AddScoped<Ai.StarterCodeService>();
         services.AddScoped<Proctoring.ProctoringService>();
         services.AddScoped<Proctoring.CollusionService>();
+        services.AddScoped<Settings.SystemSettingsService>();
+        services.AddScoped<AiProctoring.PreExamAttempts>();
         services.AddScoped<AiProctoring.AiIngestService>();
         services.AddScoped<AiProctoring.AiProctoringService>();
         services.AddScoped<AiProctoring.AiWebhookService>();

@@ -99,8 +99,9 @@ public sealed partial class ExamoraAiClient(HttpClient http, IOptions<AiProctori
             final);
     }
 
-    public async Task ProctorResetAsync(string instanceUrl, string sessionId, CancellationToken ct) =>
-        await SendAsync(HttpMethod.Post, instanceUrl, $"pre-exam/{Id(sessionId)}/proctor-reset", null, ct);
+    public async Task<bool> ProctorResetAsync(string instanceUrl, string sessionId, CancellationToken ct) =>
+        AiResults.Flag(await SendAsync(HttpMethod.Post, instanceUrl, $"pre-exam/{Id(sessionId)}/proctor-reset", null, ct), "reset")
+            ?? throw Invalid("POST /pre-exam/{id}/proctor-reset");
 
     public async Task<JsonElement> StopAsync(string instanceUrl, string sessionId, string reason, CancellationToken ct)
     {

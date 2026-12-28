@@ -56,15 +56,16 @@ All under `/api`. **web**: only from the Examora website (`403 web_client_requir
 
 | Method | Path | Who | Result |
 |---|---|---|---|
-| POST | `/exams/{id}/pre-exam` | Student, **web** | `200 { aiServerUrl, websocketPath, clientToken }`. Called again, it returns the active session (a reloaded page reconnects). `409 proctoring_consent_required`, `409 face_not_registered`, `409 pre_exam_blocked` (3 failed attempts: an instructor resets), `409 exam_not_available`, `429 identity_verification_limit`, `503 ai_server_full`, `503 ai_service_unavailable`, `503 ai_not_configured`. |
-| GET | `/exams/{id}/pre-exam` | Student, **web** | `200 { status, verified, verifiedUntil, attempts, maxAttempts }`. `verified: true` is what lets the student start. |
+| POST | `/exams/{id}/pre-exam` | Student, **web** | `200 { aiServerUrl, websocketPath, clientToken }`. Called again, it returns the active session (a reloaded page reconnects). `409 proctoring_consent_required`, `409 face_not_registered`, `409 pre_exam_blocked` (every attempt used, §6: an instructor resets), `409 exam_not_available`, `429 identity_verification_limit`, `503 ai_server_full`, `503 ai_service_unavailable`, `503 ai_not_configured`. |
+| GET | `/exams/{id}/pre-exam` | Student, **web** | `200 { status, verified, verifiedUntil, attempts, maxAttempts }`. `verified: true` is what lets the student start. `attempts` are the failed ones since the last pass or reset, `maxAttempts` is the Admin's setting. Also applies the limit (§6), so the page asks after every failed attempt. |
 | POST | `/attempts/{id}/monitoring` | Student, **web** | As pre-exam, for an open attempt. `409 pre_exam_required` without a passed pre-exam check, `409 attempt_closed`. |
-| POST | `/exams/{id}/students/{studentId}/pre-exam/reset` | Instructor | `200 { reset, sessionId }`: new attempts for a blocked student. Audited. |
+| POST | `/exams/{id}/students/{studentId}/pre-exam/reset` | Instructor | `200 { reset, sessionId }`: new attempts for a blocked student: the count starts from 0 with the next session. Audited. |
+| GET, PUT | `/admin/settings` | Admin | `faceVerificationMaxAttempts` (1 to 10, default 3). Applies at once. Audited (`settings.update`). |
 | GET | `/exams/{id}/ai-sessions?studentId=` | Instructor | Every AI session of the exam: kind, status, attempts, warnings, reset. |
 | GET | `/incidents/{id}/evidence/{screenshot\|video}` | Instructor | The JPEG or MP4 of a warning. `404 evidence_not_found` until it is copied. Never cached; audited. |
 | POST | `/ai/events` | AI service | The signed webhook (§5). |
 
-`status` of the pre-exam: `none`, `active`, `blocked` (3 failed attempts), `passed`, `failed` (may start again),
+`status` of the pre-exam: `none`, `active`, `blocked` (every attempt used), `passed`, `failed` (may start again),
 `photo_unusable` (the registered card photo needs exactly one clear face: upload the card again), `setup_error` (the AI
 service could not run the check) or `lost` (the AI service restarted: start again).
 
@@ -115,6 +116,13 @@ background job. An error answers `500` and forgets the delivery, so the AI servi
 
 - **Passed** only when the AI's final result has `status: success`, `access_granted: true`, `result.verified: true` and
   the session's own student and exam.
+- **Attempts before the exam**: the Admin's setting `faceVerificationMaxAttempts`. The AI service has a fixed rule of its
+  own, 3 failed attempts and then `blocked`, and no option to change it, so the backend applies the limit from outside
+  (`PreExamAttempts`): at the limit it stops the AI session; when the AI blocks earlier than that, it calls the AI's
+  `proctor-reset` and goes on counting. Attempts are counted over all of the student's sessions for the exam, so opening
+  the page again gives no new ones; a pass or an instructor's reset starts from 0. The limit is applied when the page
+  asks, about once a minute by the background job, and again on the final result: a pass on an attempt over the limit
+  does not count. Raising the setting lets a blocked student go on; lowering it can block one.
 - **Monitoring** only for the student's own open attempt, after a passed check of the same student and exam.
 - **Warning limit**: the exam's `warningLimit`. The warning that reaches it terminates the attempt once, and the AI is
   stopped. Warnings that arrive after the attempt closed are stored but not counted.
@@ -180,6 +188,10 @@ Tested (2026-12-28):
   sessions created, frames streamed over the WebSocket, a still photo not verified, the webhook received and its signature
   accepted, a "no face" warning stored with its screenshot and video, submit stopping the AI, a forgotten session found and
   the instructor alerted, and a card photo refused by the AI uploaded again.
+
+- The attempts setting in a browser against the real AI service (still photo as the camera, so every attempt fails, and
+  shorter waits between attempts): limit 4 with the page reloaded after 2 attempts, blocked after exactly 4, an
+  instructor's reset, then limit 1, blocked after exactly 1.
 
 **Not tested:** a real person passing the check in front of a real camera (in the scripted run the pre-exam verdict was
 set by a test harness, because nobody was there to turn their head); phone, eye-tracking, identity-mismatch and

@@ -79,6 +79,19 @@ public sealed class ExamoraAiClientTests
     }
 
     [Fact]
+    public async Task ProctorReset_TellsWhetherTheSessionWasBlocked()
+    {
+        foreach (var reset in new[] { true, false })
+        {
+            var stub = new Stub(_ => Json(200, $$"""{"session_id":"pre-0001","reset":{{(reset ? "true" : "false")}}}"""));
+            Assert.Equal(reset, await Client(stub).ProctorResetAsync(Url, "pre-0001", Ct));
+            var request = Assert.Single(stub.Requests);
+            Assert.Equal((HttpMethod.Post, "https://ai-1.test/pre-exam/pre-0001/proctor-reset", Key), (request.Method, request.Uri, request.Key));
+        }
+        await Assert.ThrowsAsync<AiServiceException>(() => Client(new Stub(_ => Json(200, """{"session_id":"pre-0001"}"""))).ProctorResetAsync(Url, "pre-0001", Ct));
+    }
+
+    [Fact]
     public async Task TimeoutsAndConnectionErrors_AreUnavailable()
     {
         var refused = await Assert.ThrowsAsync<AiServiceException>(() =>

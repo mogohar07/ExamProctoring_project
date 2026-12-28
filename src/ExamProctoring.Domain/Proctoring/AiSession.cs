@@ -23,7 +23,7 @@ public enum AiSessionStatus
     // Pre-exam: finished without verification; the student may start a new verification.
     Failed,
 
-    // Pre-exam: the 3 attempts were used. A new verification needs a staff reset.
+    // Pre-exam: every attempt was used (the Admin's setting). A new verification needs a staff reset.
     Blocked,
 
     // Monitoring: stopped (submitted, time up, warning limit, connection lost or stopped by the service).
@@ -77,8 +77,11 @@ public class AiSession
     // The AI service's final result (JSON), as read by this backend.
     public string? FinalResult { get; set; }
 
-    // Pre-exam: verification attempts used (from the final result or the latest status).
+    // Pre-exam: verification attempts used in this session (from the final result or the latest status).
     public int? Attempts { get; set; }
+
+    // Pre-exam: of these, the ones used before the AI service's last proctor reset. Its live counter starts from 0 again.
+    public int AttemptsBeforeReset { get; set; }
 
     // Monitoring: a stop to send (submitted, time up, warning limit). The background job sends it and retries.
     public DateTimeOffset? StopRequestedAt { get; set; }

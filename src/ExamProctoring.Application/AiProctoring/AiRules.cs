@@ -54,7 +54,7 @@ public static class AiResults
         && Text(final, "student_id") == studentId
         && Text(final, "exam_id") == examId;
 
-    // Pre-exam attempts used, from the final result.
+    // Pre-exam attempts used, from the final result: all of the session's, also those before a proctor reset.
     public static int? Attempts(JsonElement final) =>
         final.ValueKind == JsonValueKind.Object && final.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.Object
             && result.TryGetProperty("attempts", out var a) && a.ValueKind == JsonValueKind.Number && a.TryGetInt32(out var n)
@@ -67,10 +67,11 @@ public static class AiResults
                 ? Math.Round(v, 4)
                 : null;
 
-    // A finished pre-exam that did not pass: blocked when every attempt was used (a new verification then needs a staff
-    // reset), otherwise failed (the student may try again with a new session).
-    public static AiSessionStatus FailedPreExamStatus(JsonElement final, int maxAttempts) =>
-        Attempts(final) is { } attempts && attempts >= maxAttempts ? AiSessionStatus.Blocked : AiSessionStatus.Failed;
+    // How a finished pre-exam counts, with every attempt used so far. A pass counts only within the limit. Without one it
+    // is blocked when every attempt was used (a new verification then needs a staff reset), otherwise failed (the student
+    // may try again with a new session).
+    public static AiSessionStatus PreExamOutcome(bool passed, int used, int limit) =>
+        passed && used <= limit ? AiSessionStatus.Passed : used >= limit ? AiSessionStatus.Blocked : AiSessionStatus.Failed;
 
     // A stored final result with status "setup_error": the check could not run (for example, no usable face in the
     // registered photo), so trying again does not help until the photo or the AI service is fixed.

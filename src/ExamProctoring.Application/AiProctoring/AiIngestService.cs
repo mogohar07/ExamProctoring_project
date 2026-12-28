@@ -18,6 +18,7 @@ namespace ExamProctoring.Application.AiProctoring;
 public sealed class AiIngestService(
     IAppDbContext db,
     ProctoringService proctoring,
+    PreExamAttempts preExamAttempts,
     Notifications.NotificationService notifications,
     IOptions<AiProctoringOptions> options,
     IOptions<FaceVerificationOptions> faceOptions,
@@ -34,10 +35,16 @@ public sealed class AiIngestService(
         if (session.Kind != AiSessionKind.PreExam)
             return;
         var now = clock.UtcNow;
-        var passed = AiResults.IsPassedPreExam(final, AiIds.For(session.StudentId), AiIds.For(session.ExamId));
-        var status = passed ? AiSessionStatus.Passed : AiResults.FailedPreExamStatus(final, Options.PreExamMaxAttempts);
+        var attempts = AiResults.Attempts(final) ?? session.Attempts;
+        var used = await preExamAttempts.UsedAsync(session.StudentId, session.ExamId, session.Id, ct) + (attempts ?? 0);
+        var status = AiResults.PreExamOutcome(
+            AiResults.IsPassedPreExam(final, AiIds.For(session.StudentId), AiIds.For(session.ExamId)), used, await preExamAttempts.LimitAsync(ct));
+        var passed = status == AiSessionStatus.Passed;
         var json = final.GetRawText();
-        var attempts = AiResults.Attempts(final);
+
+        // The result can arrive twice at the same moment (the webhook and the student's page). The second one waits for the
+        // first and then returns what it stored, with its identity check.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var applied = await db.AiSessions.Where(s => s.Id == session.Id && s.Status == AiSessionStatus.Active)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.Status, status)
@@ -46,7 +53,12 @@ public sealed class AiIngestService(
                 .SetProperty(x => x.FinalResult, json)
                 .SetProperty(x => x.Attempts, attempts), ct) > 0;
         if (!applied)
+        {
+            var stored = await db.AiSessions.AsNoTracking().SingleAsync(s => s.Id == session.Id, ct);
+            (session.Status, session.FinishedAt, session.FinalResult, session.Attempts, session.ResetAt, session.ResetById) =
+                (stored.Status, stored.FinishedAt, stored.FinalResult, stored.Attempts, stored.ResetAt, stored.ResetById);
             return;
+        }
         session.Status = status;
         session.FinishedAt = now;
         session.FinalResult = json;
@@ -66,8 +78,9 @@ public sealed class AiIngestService(
             ExpiresAt = passed ? now.AddMinutes(faceOptions.Value.VerificationValidMinutes) : null,
         });
         await db.SaveChangesAsync(ct);
-        logger.LogInformation("Pre-exam session {SessionId} of student {StudentId} for exam {ExamId}: {Status} (attempts {Attempts}).",
-            session.SessionId, session.StudentId, session.ExamId, status, attempts);
+        await transaction.CommitAsync(ct);
+        logger.LogInformation("Pre-exam session {SessionId} of student {StudentId} for exam {ExamId}: {Status} (attempts {Attempts}, {Used} in all).",
+            session.SessionId, session.StudentId, session.ExamId, status, attempts, used);
     }
 
     // session.stopped, exam.terminated, a stop's answer or a finished session read by the job. The warnings in the final

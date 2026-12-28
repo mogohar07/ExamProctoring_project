@@ -447,25 +447,26 @@ public sealed partial class StudentExamTests
         var instructor = (await _api.LoginAsync(ai.Instructor)).AccessToken;
         var reset = $"/api/exams/{ai.Exam.Id}/students/{ai.Student.Id}/pre-exam/reset";
 
-        // Blocked while the student is still connected: the AI's own proctor reset.
-        first.LastStatus = "blocked";
-        first.LastAttempt = 3;
-        var status = (await JsonAsync(await Web(HttpMethod.Get, ai.PreExam, ai.Token))).RootElement;
-        Assert.Equal(("blocked", 3, 3), (status.GetProperty("status").GetString(), status.GetProperty("attempts").GetInt32(), status.GetProperty("maxAttempts").GetInt32()));
-        var answer = (await JsonAsync(await SendAsync(HttpMethod.Post, reset, instructor))).RootElement;
-        Assert.True(answer.GetProperty("reset").GetBoolean());
-        Assert.Equal(1, first.Resets);
+        // A student who still has attempts has nothing to reset.
+        first.FailOne();
+        first.FailOne();
+        Assert.Equal(("active", 2, 3), await PreExamAsync(ai));
+        Assert.False((await JsonAsync(await SendAsync(HttpMethod.Post, reset, instructor))).RootElement.GetProperty("reset").GetBoolean());
 
-        // Finished and blocked (the student left): no new session until the reset.
-        first.Final = first.PreExamFinal(passed: false, attempts: 3);
-        Assert.Equal(HttpStatusCode.OK, (await WebhookAsync("pre_exam.completed", first.Final)).StatusCode);
+        // The third one ends the AI session: no new session until the reset, and the webhook changes nothing any more.
+        first.FailOne();
+        Assert.Equal(("blocked", 3, 3), await PreExamAsync(ai));
+        Assert.Equal([PreExamAttempts.StopReason], first.StopReasons);
+        Assert.Equal(HttpStatusCode.OK, (await WebhookAsync("pre_exam.completed", first.Final!)).StatusCode);
+        Assert.Equal(("blocked", 3, 3), await PreExamAsync(ai));
         using (await AssertProblemAsync(await Web(HttpMethod.Post, ai.PreExam, ai.Token), HttpStatusCode.Conflict, ErrorCodes.PreExamBlocked)) { }
         var stranger = (await _api.LoginAsync(await _api.CreateUserAsync(RoleNames.Instructor))).AccessToken;
         Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(HttpMethod.Post, reset, stranger)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Post, reset, ai.Token)).StatusCode);
         Assert.True((await JsonAsync(await SendAsync(HttpMethod.Post, reset, instructor))).RootElement.GetProperty("reset").GetBoolean());
         Assert.False((await JsonAsync(await SendAsync(HttpMethod.Post, reset, instructor))).RootElement.GetProperty("reset").GetBoolean());
-        Assert.Equal(2, await DbAsync(db => db.AuditLog.CountAsync(e => e.Action == "proctoring.reset_pre_exam" && e.TargetId == first.Ids.SessionId, Ct)));
+        Assert.Equal(1, await DbAsync(db => db.AuditLog.CountAsync(e => e.Action == "proctoring.reset_pre_exam" && e.TargetId == first.Ids.SessionId, Ct)));
+        Assert.Equal(("failed", 0, 3), await PreExamAsync(ai));
 
         Assert.Equal(HttpStatusCode.OK, (await Web(HttpMethod.Post, ai.PreExam, ai.Token)).StatusCode);
         var second = fake.Latest(AiSessionKind.PreExam);
@@ -476,6 +477,177 @@ public sealed partial class StudentExamTests
         Assert.Equal("failed", (await JsonAsync(await Web(HttpMethod.Get, ai.PreExam, ai.Token))).RootElement.GetProperty("status").GetString());
         Assert.Equal(HttpStatusCode.OK, (await Web(HttpMethod.Post, ai.PreExam, ai.Token)).StatusCode);
         Assert.Equal(3, fake.Sessions.Count);
+        Assert.Equal(0, first.Resets);
+    }
+
+    private async Task<(string? Status, int Attempts, int MaxAttempts)> PreExamAsync(AiExam ai)
+    {
+        var status = (await JsonAsync(await Web(HttpMethod.Get, ai.PreExam, ai.Token))).RootElement;
+        return (status.GetProperty("status").GetString(), status.GetProperty("attempts").GetInt32(), status.GetProperty("maxAttempts").GetInt32());
+    }
+
+    // A student at the camera check.
+    private async Task<(AiExam Exam, FakeAiSession Session)> StartPreExamAsync()
+    {
+        var ai = await SeedAiExamAsync();
+        Assert.Equal(HttpStatusCode.Created, (await PhotoAsync("/api/me/identity-card", ai.Token, TestImages.Face())).StatusCode);
+        await ConsentAsync(ai);
+        Assert.Equal(HttpStatusCode.OK, (await Web(HttpMethod.Post, ai.PreExam, ai.Token)).StatusCode);
+        return (ai, factory.AiProctoring.Latest(AiSessionKind.PreExam));
+    }
+
+    // The Admin's setting. Dispose puts the default back: the setting is the whole site's.
+    private async Task<IAsyncDisposable> AttemptLimitAsync(int attempts)
+    {
+        var admin = (await _api.LoginAsync(await _api.CreateUserAsync(RoleNames.Admin))).AccessToken;
+        Task SetAsync(int value) => SendAsync(HttpMethod.Put, "/api/admin/settings", admin, new { faceVerificationMaxAttempts = value });
+        await SetAsync(attempts);
+        return new OnDispose(() => SetAsync(3));
+    }
+
+    private sealed class OnDispose(Func<Task> run) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() => await run();
+    }
+
+    [Fact]
+    public async Task AResultThatArrivesTwiceAtOnce_IsStoredOnce_AndTheStudentSeesIt()
+    {
+        using var on = factory.AiProctoring.TurnOn();
+        var (ai, session) = await StartPreExamAsync();
+        session.Final = session.PreExamFinal(passed: true);
+        var pages = Enumerable.Range(0, 4).Select(_ => Web(HttpMethod.Get, ai.PreExam, ai.Token)).ToList();
+        var webhook = WebhookAsync("pre_exam.completed", session.Final);
+        foreach (var answer in await Task.WhenAll(pages))
+        {
+            var status = (await JsonAsync(answer)).RootElement;
+            Assert.Equal(("passed", true), (status.GetProperty("status").GetString(), status.GetProperty("verified").GetBoolean()));
+        }
+        Assert.Equal(HttpStatusCode.OK, (await webhook).StatusCode);
+        Assert.Equal(1, await DbAsync(db => db.IdentityVerifications.CountAsync(v => v.StudentId == ai.Student.Id, Ct)));
+    }
+
+    [Fact]
+    public async Task AFewerAttemptsSetting_StopsTheAi_AndALatePassDoesNotCount()
+    {
+        using var on = factory.AiProctoring.TurnOn();
+        await using var limit = await AttemptLimitAsync(2);
+        var (ai, session) = await StartPreExamAsync();
+
+        session.FailOne();
+        Assert.Equal(("active", 1, 2), await PreExamAsync(ai));
+        session.FailOne();
+        Assert.Equal(("blocked", 2, 2), await PreExamAsync(ai));
+        Assert.Equal([PreExamAttempts.StopReason], session.StopReasons);
+        using (await AssertProblemAsync(await Web(HttpMethod.Post, ai.PreExam, ai.Token), HttpStatusCode.Conflict, ErrorCodes.PreExamBlocked)) { }
+
+        // A page that never asks the backend: the AI passes the student on attempt 3 of 2, and the backend refuses it.
+        var (late, lateSession) = await StartPreExamAsync();
+        lateSession.Final = lateSession.PreExamFinal(passed: true, attempts: 3);
+        Assert.Equal(HttpStatusCode.OK, (await WebhookAsync("pre_exam.completed", lateSession.Final)).StatusCode);
+        Assert.Equal(("blocked", 3, 2), await PreExamAsync(late));
+        Assert.False((await JsonAsync(await Web(HttpMethod.Get, late.PreExam, late.Token))).RootElement.GetProperty("verified").GetBoolean());
+        Assert.False(await DbAsync(db => db.IdentityVerifications.AnyAsync(v => v.StudentId == late.Student.Id && v.Verified, Ct)));
+
+        // The background job applies the limit too.
+        var (left, leftSession) = await StartPreExamAsync();
+        leftSession.FailOne();
+        leftSession.FailOne();
+        await JobAsync(async jobs => await jobs.ReconcileOneAsync(await AiRowAsync(leftSession), Ct));
+        Assert.Equal(AiSessionStatus.Blocked, (await AiRowAsync(leftSession)).Status);
+        Assert.Equal(("blocked", 2, 2), await PreExamAsync(left));
+    }
+
+    [Fact]
+    public async Task AMoreAttemptsSetting_LetsTheAiGoOn_AndCountsThemAll()
+    {
+        using var on = factory.AiProctoring.TurnOn();
+        await using var limit = await AttemptLimitAsync(5);
+        var (ai, session) = await StartPreExamAsync();
+
+        session.FailOne();
+        session.FailOne();
+        session.FailOne();
+        Assert.Equal("blocked", session.LastStatus);
+        Assert.Equal(("active", 3, 5), await PreExamAsync(ai));
+        Assert.Equal(1, session.Resets);
+
+        // Until the next frame the AI service still says "blocked, attempt 3": not counted again.
+        Assert.Equal("blocked", session.LastStatus);
+        Assert.Equal(("active", 3, 5), await PreExamAsync(ai));
+        Assert.Equal((1, 3), (session.Resets, (await AiRowAsync(session)).AttemptsBeforeReset));
+
+        session.Frame();
+        Assert.Equal(("active", 3, 5), await PreExamAsync(ai));
+        session.FailOne();
+        Assert.Equal(("active", 4, 5), await PreExamAsync(ai));
+        session.FailOne();
+        Assert.Equal(("blocked", 5, 5), await PreExamAsync(ai));
+        Assert.Equal((1, 5), (session.Resets, (await AiRowAsync(session)).Attempts));
+
+        // The Admin raises the limit: the student goes on with the attempts that are left, without an instructor.
+        await using (await AttemptLimitAsync(6))
+        {
+            Assert.Equal(("failed", 5, 6), await PreExamAsync(ai));
+            Assert.Equal(HttpStatusCode.OK, (await Web(HttpMethod.Post, ai.PreExam, ai.Token)).StatusCode);
+            var second = factory.AiProctoring.Latest(AiSessionKind.PreExam);
+            Assert.NotEqual(session.Ids.SessionId, second.Ids.SessionId);
+            second.Final = second.PreExamFinal(passed: true, attempts: 1);
+            var passed = (await JsonAsync(await Web(HttpMethod.Get, ai.PreExam, ai.Token))).RootElement;
+            Assert.Equal(("passed", true), (passed.GetProperty("status").GetString(), passed.GetProperty("verified").GetBoolean()));
+        }
+    }
+
+    [Fact]
+    public async Task AMultipleOfThree_BlocksAfterTheAisOwnBlock()
+    {
+        using var on = factory.AiProctoring.TurnOn();
+        await using var limit = await AttemptLimitAsync(6);
+        var (ai, session) = await StartPreExamAsync();
+        for (var i = 0; i < 3; i++)
+            session.FailOne();
+        Assert.Equal(("active", 3, 6), await PreExamAsync(ai));
+        for (var i = 0; i < 3; i++)
+            session.FailOne();
+        Assert.Equal(("blocked", 6, 6), await PreExamAsync(ai));
+        Assert.Equal(6, (await AiRowAsync(session)).Attempts);
+    }
+
+    [Fact]
+    public async Task OpeningThePageAgain_DoesNotGiveNewAttempts()
+    {
+        using var on = factory.AiProctoring.TurnOn();
+        await using var limit = await AttemptLimitAsync(3);
+        var (ai, first) = await StartPreExamAsync();
+        first.FailOne();
+        first.FailOne();
+        // The student left: the AI service ends the session by itself after a while.
+        first.Final = first.PreExamFinal(passed: false, attempts: first.Checks);
+        Assert.Equal(HttpStatusCode.OK, (await WebhookAsync("pre_exam.completed", first.Final)).StatusCode);
+        Assert.Equal(("failed", 2, 3), await PreExamAsync(ai));
+
+        Assert.Equal(HttpStatusCode.OK, (await Web(HttpMethod.Post, ai.PreExam, ai.Token)).StatusCode);
+        var second = factory.AiProctoring.Latest(AiSessionKind.PreExam);
+        Assert.NotEqual(first.Ids.SessionId, second.Ids.SessionId);
+        Assert.Equal(("active", 2, 3), await PreExamAsync(ai));
+        second.FailOne();
+        Assert.Equal(("blocked", 3, 3), await PreExamAsync(ai));
+
+        // Lowered while a student with failed attempts is away: blocked, and the instructor sees and resets it.
+        var (away, awaySession) = await StartPreExamAsync();
+        awaySession.FailOne();
+        awaySession.Final = awaySession.PreExamFinal(passed: false, attempts: 1);
+        Assert.Equal(("failed", 1, 3), await PreExamAsync(away));
+        await using (await AttemptLimitAsync(1))
+        {
+            using (await AssertProblemAsync(await Web(HttpMethod.Post, away.PreExam, away.Token), HttpStatusCode.Conflict, ErrorCodes.PreExamBlocked)) { }
+            Assert.Equal(AiSessionStatus.Blocked, (await AiRowAsync(awaySession)).Status);
+            var instructor = (await _api.LoginAsync(away.Instructor)).AccessToken;
+            var reset = $"/api/exams/{away.Exam.Id}/students/{away.Student.Id}/pre-exam/reset";
+            Assert.True((await JsonAsync(await SendAsync(HttpMethod.Post, reset, instructor))).RootElement.GetProperty("reset").GetBoolean());
+            Assert.Equal(("failed", 0, 1), await PreExamAsync(away));
+            Assert.Equal(HttpStatusCode.OK, (await Web(HttpMethod.Post, away.PreExam, away.Token)).StatusCode);
+        }
     }
 
     [Fact]

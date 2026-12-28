@@ -50,9 +50,6 @@ public sealed class AiProctoringOptions
     // The largest webhook body accepted (a final result lists every warning of the session).
     public int MaxWebhookBytes { get; set; } = 2 * 1024 * 1024;
 
-    // The verification attempts of one pre-exam session (the AI's rule; shown to the student).
-    public int PreExamMaxAttempts { get; set; } = 3;
-
     public bool IsEnabled =>
         Enabled && Instances.Count > 0 && !string.IsNullOrWhiteSpace(ApiKey) && !string.IsNullOrWhiteSpace(WebhookSecret);
 
@@ -79,8 +76,8 @@ public sealed class AiProctoringOptions
         if (WorkerIntervalSeconds is < 1 or > 60 || ReconcileIntervalSeconds is < 10 or > 600 || VideoRetrySeconds is < 1 or > 60
             || VideoMaxWaitSeconds is < 10 or > 900 || StopGiveUpMinutes is < 1 or > 120)
             yield return "AiProctoring job intervals are out of range.";
-        if (MaxWebhookBytes is < 16 * 1024 or > 16 * 1024 * 1024 || PreExamMaxAttempts is < 1 or > 10)
-            yield return "AiProctoring:MaxWebhookBytes or PreExamMaxAttempts is out of range.";
+        if (MaxWebhookBytes is < 16 * 1024 or > 16 * 1024 * 1024)
+            yield return "AiProctoring:MaxWebhookBytes is out of range.";
         if (TestModeIntervalSeconds is < 10 or > 3600)
             yield return "AiProctoring:TestModeIntervalSeconds must be 10-3600 when set.";
     }

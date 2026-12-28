@@ -88,4 +88,7 @@ public static class AuditActions
     public const string LinkStudentAccount = "account.link_academic_id";
 
     public const string ConfirmEmail = "account.confirm_email";
+
+    // An Admin changed a setting of the site. TargetId is its key; Details: from=;to=
+    public const string UpdateSettings = "settings.update";
 }

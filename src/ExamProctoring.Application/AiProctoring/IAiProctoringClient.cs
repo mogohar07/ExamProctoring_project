@@ -23,10 +23,10 @@ public interface IAiProctoringClient
     // GET /sessions/{id}. Throws AiServiceException 404 session_not_found when the service no longer knows it.
     Task<AiSessionState> GetSessionAsync(string instanceUrl, string sessionId, CancellationToken ct);
 
-    // POST /pre-exam/{id}/proctor-reset
-    Task ProctorResetAsync(string instanceUrl, string sessionId, CancellationToken ct);
+    // POST /pre-exam/{id}/proctor-reset: whether the session was blocked and got new attempts.
+    Task<bool> ProctorResetAsync(string instanceUrl, string sessionId, CancellationToken ct);
 
-    // POST /stop-monitoring: the final result (the same one when called again).
+    // POST /stop-monitoring, for a session of either kind: the final result (the same one when called again).
     Task<JsonElement> StopAsync(string instanceUrl, string sessionId, string reason, CancellationToken ct);
 
     // GET /sessions/{id}/violations
