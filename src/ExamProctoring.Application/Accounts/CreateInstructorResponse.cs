@@ -13,7 +13,8 @@ public sealed record CreateInstructorResponse(
 
 // 201 body for POST /api/admin/students (Phase 11, TL-B, K2). No password of any kind is returned: InitialPassword says
 // how the student gets their first one ("national_id": the account email tells them to sign in with their National ID;
-// "activation_link": a single-use link was emailed). SubjectId is the course the student was also enrolled in, if any.
+// "activation_link": a single-use link was emailed). SubjectIds are the courses the student was also enrolled in, and
+// SubjectId is the first of them (kept for clients that read one course).
 public sealed record CreateStudentResponse(
     Guid Id,
     string FullName,
@@ -22,7 +23,8 @@ public sealed record CreateStudentResponse(
     string AcademicId,
     string AccountStatus,
     string InitialPassword,
-    Guid? SubjectId)
+    Guid? SubjectId,
+    IReadOnlyList<Guid> SubjectIds)
 {
     public override string ToString() => $"CreateStudentResponse {{ Id = {Id}, Role = {Role} }}";
 }

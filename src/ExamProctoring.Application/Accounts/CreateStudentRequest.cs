@@ -15,7 +15,8 @@ public sealed record UploadedFile(string? FileName, byte[] Content)
 // POST /api/admin/students (multipart/form-data, Phase 11, U-6). The Admin enters the student's name, Academic ID and
 // National ID number; the email is generated as {AcademicId}@{UniversityDomain} and the first password follows
 // StudentAccounts:InitialPassword, exactly as for a per-course import. The National ID photo and the college ID pair
-// (number with photo) are optional. SubjectId, when given, also enrolls the student in that active course.
+// (number with photo) are optional. SubjectIds, when given, also enroll the student in those active courses: the form sends
+// the subjectId field once for each course.
 public sealed record CreateStudentRequest(
     string? FullName,
     string? AcademicId,
@@ -23,9 +24,11 @@ public sealed record CreateStudentRequest(
     UploadedFile? NationalIdImage,
     string? CollegeStudentId,
     UploadedFile? CollegeIdImage,
-    string? SubjectId = null)
+    IReadOnlyList<string?>? SubjectIds = null)
 {
     public const int IdNumberMaxLength = 30;
+
+    public const int MaxCourses = CreateInstructorRequest.MaxCourses;
 
     public override string ToString() => "CreateStudentRequest { }";
 }
@@ -64,9 +67,13 @@ public sealed class CreateStudentRequestValidator : AbstractValidator<CreateStud
             .WithMessage("The college ID photo is required with its number.");
         Image(r => r.CollegeIdImage, nameof(CreateStudentRequest.CollegeIdImage));
 
-        RuleFor(r => r.SubjectId)
-            .Must(id => Guid.TryParse(id, out _)).When(r => !string.IsNullOrWhiteSpace(r.SubjectId))
-            .WithMessage("The course id is invalid.");
+        // Reported under the name of the form field.
+        RuleFor(r => r.SubjectIds)
+            .Must(ids => ids is null || ids.Count <= CreateStudentRequest.MaxCourses)
+                .WithMessage($"At most {CreateStudentRequest.MaxCourses} courses can be chosen at once.")
+            .Must(ids => ids is null || ids.All(id => Guid.TryParse(id, out _)))
+                .WithMessage("Every course id must be a valid id.")
+            .OverridePropertyName("SubjectId");
     }
 
     private void Image(Func<CreateStudentRequest, UploadedFile?> image, string field)

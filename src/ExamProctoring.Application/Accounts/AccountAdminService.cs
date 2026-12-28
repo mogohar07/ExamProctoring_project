@@ -288,7 +288,7 @@ public sealed class AccountAdminService(
     // POST /api/admin/students (multipart, Phase 11, U-6). Creates a Student from name, Academic ID and National ID with
     // the same rules as a per-course import (StudentAccountProvisioner): generated university email, keyed National ID
     // hash, first password by StudentAccounts:InitialPassword, its email queued in the outbox. Optional identity photos
-    // and an optional course enrollment are saved in the same transaction; if anything fails, no account is left behind
+    // and the optional course enrollments are saved in the same transaction; if anything fails, no account is left behind
     // and every photo already written is deleted. No password is returned.
     public async Task<Result<CreateStudentResponse>> CreateStudentAsync(CreateStudentRequest request, CancellationToken cancellationToken)
     {
@@ -303,14 +303,14 @@ public sealed class AccountAdminService(
         var institution = provisioner.Options.EffectiveInstitutionCode;
         var nationalIdHash = provisioner.HashNationalId(nationalId);
         var email = provisioner.UniversityEmail(academicId);
-        Guid? subjectId = string.IsNullOrWhiteSpace(request.SubjectId) ? null : Guid.Parse(request.SubjectId);
+        var subjectIds = (request.SubjectIds ?? []).Select(id => Guid.Parse(id!)).Distinct().ToList();
 
-        if (subjectId is { } courseId)
+        if (subjectIds.Count > 0)
         {
-            var status = await db.Subjects.AsNoTracking().Where(s => s.Id == courseId).Select(s => (SubjectStatus?)s.Status).SingleOrDefaultAsync(cancellationToken);
-            if (status is null)
+            var statuses = await db.Subjects.AsNoTracking().Where(s => subjectIds.Contains(s.Id)).Select(s => s.Status).ToListAsync(cancellationToken);
+            if (statuses.Count != subjectIds.Count)
                 return Result<CreateStudentResponse>.Failure(new AppError(ErrorCodes.SubjectNotFound, "The course was not found."));
-            if (status == SubjectStatus.Archived)
+            if (statuses.Contains(SubjectStatus.Archived))
                 return Result<CreateStudentResponse>.Failure(new AppError(ErrorCodes.SubjectArchived, "Students cannot be added to an archived course."));
         }
 
@@ -355,13 +355,14 @@ public sealed class AccountAdminService(
                 });
             }
 
-            if (subjectId is { } enrollIn)
-                db.SubjectStudents.Add(new SubjectStudent { SubjectId = enrollIn, StudentId = student.Id, AssignedAt = now });
+            foreach (var subjectId in subjectIds)
+                db.SubjectStudents.Add(new SubjectStudent { SubjectId = subjectId, StudentId = student.Id, AssignedAt = now });
 
             await db.SaveChangesAsync(cancellationToken);
             await audit.WriteAsync(AuditActions.CreateStudent, "account", student.Id.ToString(),
                 $"source=admin;initial_password={provisioner.InitialPasswordName};documents={string.Join(",", documents.Select(d => d.Kind))}"
-                    + (subjectId is null ? string.Empty : $";subject={subjectId}"), cancellationToken);
+                    + subjectIds.Count switch { 0 => string.Empty, 1 => $";subject={subjectIds[0]}", _ => $";courses={subjectIds.Count}" },
+                cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateException)
@@ -382,13 +383,13 @@ public sealed class AccountAdminService(
 
         logger.LogInformation("Admin {AdminId} created student account {StudentId} with {Count} identity document(s).",
             currentUser.UserId, student.Id, documents.Count);
-        // Phase 12 (Q14): a student enrolled at creation gets the course's published exams and their notification.
-        if (subjectId is { } enrolledIn)
-            await courseExams.StudentsEnrolledAsync(enrolledIn, [student.Id]);
+        // Phase 12 (Q14): a student enrolled at creation gets each course's published exams and their notification.
+        foreach (var subjectId in subjectIds)
+            await courseExams.StudentsEnrolledAsync(subjectId, [student.Id]);
 
         return Result<CreateStudentResponse>.Success(new CreateStudentResponse(
             student.Id, student.FullName, student.Email!, RoleNames.Student, student.AcademicId!, student.AccountStatus.ToString(),
-            provisioner.InitialPasswordName, subjectId));
+            provisioner.InitialPasswordName, subjectIds.Count == 0 ? null : subjectIds[0], subjectIds));
     }
 
     // 409 when another account already has this Academic ID or National ID in the institution, or the generated email.

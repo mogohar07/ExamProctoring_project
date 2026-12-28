@@ -148,8 +148,9 @@ public sealed class AdminAccountsController(
     }
 
     // POST /api/admin/students (Phase 11, U-6): multipart form (fullName, academicId, nationalIdNumber, optional
-    // nationalIdImage, optional collegeStudentId + collegeIdImage, optional subjectId). The email is generated from the
-    // Academic ID and no password is returned: the student gets the first one as StudentAccounts:InitialPassword says.
+    // nationalIdImage, optional collegeStudentId + collegeIdImage, optional subjectId, sent once for each course). The
+    // email is generated from the Academic ID and no password is returned: the student gets the first one as
+    // StudentAccounts:InitialPassword says.
     // Images are checked by content (JPG, PNG, WebP, at most 5 MB each), encrypted and stored privately. 409 when the
     // Academic ID, National ID or email is taken; 503 student_accounts_not_configured.
     [HttpPost("students")]
@@ -188,7 +189,7 @@ public sealed class AdminAccountsController(
             Text(form, "fullName"), Text(form, "academicId"),
             Text(form, "nationalIdNumber"), nationalIdImage?.file,
             Text(form, "collegeStudentId"), collegeIdImage?.file,
-            Text(form, "subjectId"));
+            form["subjectId"].Where(id => !string.IsNullOrWhiteSpace(id)).ToList());
         var result = await accountAdminService.CreateStudentAsync(request, cancellationToken);
 
         return result.IsSuccess

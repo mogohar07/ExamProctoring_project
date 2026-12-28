@@ -102,11 +102,18 @@ public sealed class IdentityDocumentValidationTests
     }
 
     [Fact]
-    public void SubjectId_MustBeAnId()
+    public void SubjectIds_MustBeIds_AndAtMost50()
     {
-        var error = Assert.Single(_validator.Validate(Request(nationalNumber: "29801011234567", subjectId: "not-an-id")).Errors);
-        Assert.Equal("SubjectId", error.PropertyName);
-        Assert.True(_validator.Validate(Request(nationalNumber: "29801011234567", subjectId: Guid.NewGuid().ToString())).IsValid);
+        string[] Ids(int count) => Enumerable.Range(0, count).Select(_ => Guid.NewGuid().ToString()).ToArray();
+        string[][] refused = [["not-an-id"], [.. Ids(1), "not-an-id"], Ids(CreateStudentRequest.MaxCourses + 1)];
+        foreach (var ids in refused)
+        {
+            var error = Assert.Single(_validator.Validate(Request(nationalNumber: "29801011234567", subjectIds: ids)).Errors);
+            Assert.Equal("SubjectId", error.PropertyName);
+        }
+
+        foreach (var count in new[] { 0, 1, 3, CreateStudentRequest.MaxCourses })
+            Assert.True(_validator.Validate(Request(nationalNumber: "29801011234567", subjectIds: Ids(count))).IsValid);
     }
 
     [Fact]
@@ -122,6 +129,6 @@ public sealed class IdentityDocumentValidationTests
 
     private static CreateStudentRequest Request(
         string? nationalNumber = null, UploadedFile? nationalImage = null, string? collegeNumber = null, UploadedFile? collegeImage = null,
-        string? academicId = "20230001", string? subjectId = null) =>
-        new("Sara Ahmed", academicId, nationalNumber, nationalImage, collegeNumber, collegeImage, subjectId);
+        string? academicId = "20230001", params string[] subjectIds) =>
+        new("Sara Ahmed", academicId, nationalNumber, nationalImage, collegeNumber, collegeImage, subjectIds);
 }

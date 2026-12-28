@@ -45,7 +45,7 @@ public sealed class CreateInstructorRequestValidatorTests
     {
         Assert.DoesNotContain(typeof(CreateStudentResponse).GetProperties(),
             p => p.Name.Contains("Password", StringComparison.OrdinalIgnoreCase) && p.Name != nameof(CreateStudentResponse.InitialPassword));
-        var response = new CreateStudentResponse(Guid.NewGuid(), "Mona", "20231234@uni.test", "Student", "20231234", "Active", "national_id", null);
+        var response = new CreateStudentResponse(Guid.NewGuid(), "Mona", "20231234@uni.test", "Student", "20231234", "Active", "national_id", null, []);
         Assert.DoesNotContain("20231234", response.ToString());
     }
 
