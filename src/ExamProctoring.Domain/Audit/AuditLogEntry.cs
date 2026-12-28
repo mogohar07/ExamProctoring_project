@@ -46,6 +46,11 @@ public static class AuditActions
     public const string DeleteFace = "face.delete";
     public const string ViewFaceImage = "face.view_image";
 
+    // The Examora AI service: a staff member allowed new pre-exam attempts after a blocked verification, or opened a
+    // warning's screenshot or video.
+    public const string ResetPreExam = "proctoring.reset_pre_exam";
+    public const string ViewAiEvidence = "proctoring.view_ai_evidence";
+
     // Courses (subjects), groups and enrollments (Phase 8). Member changes write one entry per person, with the
     // person's id in Details ("student=<id>" or "instructor=<id>").
     public const string CreateSubject = "subject.create";
@@ -83,4 +88,7 @@ public static class AuditActions
     public const string LinkStudentAccount = "account.link_academic_id";
 
     public const string ConfirmEmail = "account.confirm_email";
+
+    // An Admin changed a setting of the site. TargetId is its key; Details: from=;to=
+    public const string UpdateSettings = "settings.update";
 }

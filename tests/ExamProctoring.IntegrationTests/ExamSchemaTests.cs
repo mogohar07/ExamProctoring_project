@@ -127,6 +127,8 @@ public sealed class ExamSchemaTests(ApiFactory factory)
             new() { Name = "FK_ProctoringConsents_Exams_ExamId", TableName = "ProctoringConsents", ReferencedTable = "Exams", DeleteAction = "NO_ACTION", Columns = "ExamId" },
             // AddFaceVerification: identity checks go with a deleted (Draft) exam.
             new() { Name = "FK_IdentityVerifications_Exams_ExamId", TableName = "IdentityVerifications", ReferencedTable = "Exams", DeleteAction = "CASCADE", Columns = "ExamId" },
+            // AddAiProctoringSessions: likewise the AI's pre-exam sessions (an exam with attempts cannot be deleted).
+            new() { Name = "FK_AiSessions_Exams_ExamId", TableName = "AiSessions", ReferencedTable = "Exams", DeleteAction = "CASCADE", Columns = "ExamId" },
         ];
 
         Assert.Equal(expected.OrderBy(r => r.Name), actual.OrderBy(r => r.Name));

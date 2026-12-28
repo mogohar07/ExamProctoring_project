@@ -10,12 +10,14 @@ namespace ExamProctoring.Application.Attempts;
 // The exams a student may see: Published exams assigned to them (directly, through a group or a subject, or open to all).
 // Drafts and cancelled exams are never shown. Correct answers are never part of these responses.
 public sealed class StudentExamService(
-    IAppDbContext db, ExamAssignmentService assignments, Identity.IFaceVerificationService faces, IClock clock, ICurrentUser currentUser)
+    IAppDbContext db, ExamAssignmentService assignments, Identity.IFaceVerificationService faces, AiProctoring.IAiProctoringClient aiProctoring,
+    IClock clock, ICurrentUser currentUser)
 {
     // Whether the student must pass the face check before starting the exam: every exam once face verification is on
-    // (FaceVerification:Provider=AiService), and an exam the instructor marked. While it is off, no exam can require it
-    // (publishing such an exam is refused), so exams still start.
-    public bool RequiresIdentityCheck(Domain.Exams.Exam exam) => exam.RequireIdentityVerification || faces.IsEnabled;
+    // (AiProctoring:Enabled: the live camera check of the AI service; or FaceVerification:Provider=AiService: one photo),
+    // and an exam the instructor marked. While both are off, no exam can require it (publishing such an exam is refused),
+    // so exams still start.
+    public bool RequiresIdentityCheck(Domain.Exams.Exam exam) => exam.RequireIdentityVerification || aiProctoring.IsEnabled || faces.IsEnabled;
 
     public const int DefaultPageSize = 20;
     public const int MaxPageSize = 100;
@@ -115,6 +117,7 @@ public sealed class StudentExamService(
                     && e.ResultsPublishedAt is not null)
             {
                 RequiresIdentityVerification = RequiresIdentityCheck(e),
+                LiveIdentityCheck = aiProctoring.IsEnabled,
             };
         }).ToList();
     }

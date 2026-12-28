@@ -6,6 +6,7 @@ using ExamProctoring.Domain.Identity;
 using ExamProctoring.Domain.Notifications;
 using ExamProctoring.Domain.Practice;
 using ExamProctoring.Domain.Proctoring;
+using ExamProctoring.Domain.Settings;
 using ExamProctoring.Domain.Users;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -49,6 +50,13 @@ public interface IAppDbContext
 
     DbSet<ProctoringConsent> ProctoringConsents { get; }
 
+    // The Examora AI service: its sessions, the webhook deliveries already received, and the copied evidence files.
+    DbSet<AiSession> AiSessions { get; }
+
+    DbSet<AiWebhookDelivery> AiWebhookDeliveries { get; }
+
+    DbSet<AiEvidenceFile> AiEvidenceFiles { get; }
+
     DbSet<Notification> Notifications { get; }
 
     // Emails waiting to be sent, and the record of sent ones (the email outbox).
@@ -73,6 +81,9 @@ public interface IAppDbContext
     DbSet<PracticeAttempt> PracticeAttempts { get; }
 
     DbSet<AuditLogEntry> AuditLog { get; }
+
+    // The values an Admin can change while the site runs.
+    DbSet<SystemSetting> SystemSettings { get; }
 
     // Subjects, groups and their members.
     DbSet<Subject> Subjects { get; }

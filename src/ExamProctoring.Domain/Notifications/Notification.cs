@@ -43,4 +43,8 @@ public static class NotificationTypes
     // Instructor (Phase 13): a student's attempt on their exam was ended at the proctoring warning limit; the incidents
     // wait for review.
     public const string ProctoringAlert = "proctoring_alert";
+
+    // Instructor: the Examora AI service lost a student's exam monitoring (the browser did not reconnect, or the AI
+    // service restarted). The exam is no longer watched by the camera until the student's page starts it again.
+    public const string AiMonitoringLost = "ai_monitoring_lost";
 }

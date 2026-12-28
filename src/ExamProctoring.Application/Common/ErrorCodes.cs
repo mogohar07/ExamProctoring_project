@@ -80,6 +80,16 @@ public static class ErrorCodes
     public const string IdentityVerificationNotRequired = "identity_verification_not_required";
     public const string IdentityVerificationLimit = "identity_verification_limit";
 
+    // The Examora AI service (docs/EXAMORA_AI_INTEGRATION.md): monitoring (or the old photo check) needs a passed live
+    // pre-exam verification; the pre-exam is blocked until staff reset it; every AI instance is full; the AI service could
+    // not use the registered photo; no AI session or evidence to act on.
+    public const string PreExamRequired = "pre_exam_required";
+    public const string PreExamBlocked = "pre_exam_blocked";
+    public const string AiServerFull = "ai_server_full";
+    public const string FaceReferenceUnusable = "face_reference_unusable";
+    public const string AiSessionNotFound = "ai_session_not_found";
+    public const string EvidenceNotFound = "evidence_not_found";
+
     // Sprint 3 AI self-assessment (practice exams from the student's lecture files).
     public const string LectureNotFound = "lecture_not_found";
     public const string DuplicateLecture = "duplicate_lecture";

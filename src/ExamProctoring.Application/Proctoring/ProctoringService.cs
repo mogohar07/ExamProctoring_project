@@ -30,6 +30,10 @@ public sealed class ProctoringService(
 {
     public const int MaxPageSize = 100;
 
+    // Recorded by the server only: a silent exam page, and the Examora AI service's own warnings.
+    private static readonly HashSet<ProctoringEventType> ServerOnly =
+        [ProctoringEventType.HeartbeatMissed, ProctoringEventType.IdentityMismatch, ProctoringEventType.OtherAiWarning];
+
     private ProctoringOptions Options => options.Value;
 
     private TimeSpan Grace => TimeSpan.FromSeconds(examSettings.SubmissionGraceSeconds);
@@ -76,9 +80,9 @@ public sealed class ProctoringService(
         if (await OwnAttemptAsync(attemptId, ct) is not { } attempt)
             return Result<ProctoringStateResponse>.Failure(AttemptNotFound());
         if (!Enum.TryParse<ProctoringEventType>(request.Type, ignoreCase: true, out var type) || !Enum.IsDefined(type)
-            || type == ProctoringEventType.HeartbeatMissed || int.TryParse(request.Type, out _))
+            || ServerOnly.Contains(type) || int.TryParse(request.Type, out _))
             return Result<ProctoringStateResponse>.Failure(Field("type",
-                $"Type must be one of: {string.Join(", ", Enum.GetNames<ProctoringEventType>().Where(n => n != nameof(ProctoringEventType.HeartbeatMissed)))}."));
+                $"Type must be one of: {string.Join(", ", Enum.GetValues<ProctoringEventType>().Where(t => !ServerOnly.Contains(t)))}."));
         if (request.Details is { Length: > ProctoringEvent.DetailsMaxLength })
             return Result<ProctoringStateResponse>.Failure(Field("details", $"Details must be at most {ProctoringEvent.DetailsMaxLength} characters."));
         if (request.Confidence is < 0m or > 1m)
@@ -181,15 +185,126 @@ public sealed class ProctoringService(
 
         await transaction.CommitAsync(ct);
         if (terminated)
-        {
-            logger.LogInformation("Attempt {AttemptId} terminated at the warning limit ({WarningLimit}).", attempt.Id, warningLimit);
-            await grading.AutoGradeAsync(attempt.Id, ct);
-            await notifications.AttemptTerminatedAsync(attempt.Id);
-            await notifications.ProctoringAlertAsync(attempt.Id);
-        }
+            await AfterTerminationAsync(attempt.Id, warningLimit, ct);
 
         return await StateAsync(attempt.Id, terminated, ct);
     }
+
+    private async Task AfterTerminationAsync(Guid attemptId, int warningLimit, CancellationToken ct)
+    {
+        logger.LogInformation("Attempt {AttemptId} terminated at the warning limit ({WarningLimit}).", attemptId, warningLimit);
+        await AiProctoring.AiSessionStops.RequestForAttemptAsync(db, attemptId, AiProctoring.AiSessionStops.WarningLimitReached, clock.UtcNow, ct);
+        await grading.AutoGradeAsync(attemptId, ct);
+        await notifications.AttemptTerminatedAsync(attemptId);
+        await notifications.ProctoringAlertAsync(attemptId);
+    }
+
+    // ---- The Examora AI service (AiIngestService) ----
+
+    // One warning of the AI service, stored once per (AI session, violation id) however often it arrives (webhook,
+    // reconciliation, final result). It counts as a warning only while the attempt is open; a warning that arrives after
+    // the attempt closed is kept for the instructor's review. At the exam's warning limit the attempt is terminated and
+    // its monitoring stop is requested (idempotent: the attempt can be terminated only once).
+    public async Task<AiWarningRecorded> RecordAiWarningAsync(AiWarningInput warning, CancellationToken ct)
+    {
+        if (await db.ProctoringEvents.AsNoTracking()
+                .Where(e => e.AiSessionId == warning.AiSessionId && e.AiViolationId == warning.ViolationId)
+                .Select(e => (Guid?)e.Id).FirstOrDefaultAsync(ct) is { } existing)
+            return new AiWarningRecorded(existing, Duplicate: true, TerminatedAtLimit: false);
+
+        var now = clock.UtcNow;
+        var cutoff = now - Grace;
+        var countsAsWarning = Options.CountsAsWarning(warning.Type);
+        var attempt = await db.ExamAttempts.AsNoTracking().SingleAsync(a => a.Id == warning.AttemptId, ct);
+        var warningLimit = await db.Exams.Where(e => e.Id == attempt.ExamId).Select(e => e.WarningLimit).SingleAsync(ct);
+
+        var incident = new ProctoringEvent
+        {
+            AttemptId = attempt.Id,
+            EventType = warning.Type,
+            Source = ProctoringEventSource.Server,
+            ClientOccurredAt = warning.OccurredAt,
+            ReceivedAt = now,
+            Weight = Options.WeightOf(warning.Type),
+            Details = string.IsNullOrWhiteSpace(warning.Details) ? null : Truncate(warning.Details.Trim(), ProctoringEvent.DetailsMaxLength),
+            Confidence = warning.Confidence,
+            AiSessionId = warning.AiSessionId,
+            AiViolationId = warning.ViolationId,
+            AiEventType = warning.AiEventType is null ? null : Truncate(warning.AiEventType, 40),
+            AiWarningNumber = warning.WarningNumber,
+        };
+
+        var terminated = false;
+        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        {
+            var open = await db.ExamAttempts
+                .Where(a => a.Id == attempt.Id && a.Status == AttemptStatus.InProgress && a.Deadline >= cutoff)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.WarningCount, a => a.WarningCount + (countsAsWarning ? 1 : 0)), ct) > 0;
+            incident.CountedAsWarning = open && countsAsWarning;
+            db.ProctoringEvents.Add(incident);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                // The same warning arrived twice at once (webhook and reconciliation): the unique index keeps one.
+                await transaction.RollbackAsync(CancellationToken.None);
+                db.ProctoringEvents.Entry(incident).State = EntityState.Detached;
+                var id = await db.ProctoringEvents.AsNoTracking()
+                    .Where(e => e.AiSessionId == warning.AiSessionId && e.AiViolationId == warning.ViolationId)
+                    .Select(e => (Guid?)e.Id).FirstOrDefaultAsync(CancellationToken.None);
+                return new AiWarningRecorded(id, Duplicate: true, TerminatedAtLimit: false);
+            }
+
+            if (open && countsAsWarning && Options.TerminateAtWarningLimit)
+            {
+                terminated = await db.ExamAttempts
+                    .Where(a => a.Id == attempt.Id && a.Status == AttemptStatus.InProgress && a.WarningCount >= warningLimit)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(a => a.Status, AttemptStatus.Terminated)
+                        .SetProperty(a => a.SubmittedAt, now)
+                        .SetProperty(a => a.GradingStatus, GradingStatus.Pending), ct) > 0;
+            }
+
+            await transaction.CommitAsync(ct);
+        }
+
+        if (terminated)
+            await AfterTerminationAsync(attempt.Id, warningLimit, ct);
+        return new AiWarningRecorded(incident.Id, Duplicate: false, TerminatedAtLimit: terminated);
+    }
+
+    // exam.terminated from the AI service (more than one face for 10 s): the attempt ends like at the warning limit.
+    // Returns false when the attempt was already closed (a repeated event changes nothing).
+    public async Task<bool> TerminateByAiAsync(Guid attemptId, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var terminated = await db.ExamAttempts
+            .Where(a => a.Id == attemptId && a.Status == AttemptStatus.InProgress)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(a => a.Status, AttemptStatus.Terminated)
+                .SetProperty(a => a.SubmittedAt, now)
+                .SetProperty(a => a.GradingStatus, GradingStatus.Pending), ct) > 0;
+        if (!terminated)
+            return false;
+        logger.LogInformation("Attempt {AttemptId} terminated by the AI service (more than one face).", attemptId);
+        await grading.AutoGradeAsync(attemptId, ct);
+        await notifications.AttemptTerminatedAsync(attemptId);
+        await notifications.ProctoringAlertAsync(attemptId);
+        return true;
+    }
+
+    // A server-detected event on an open attempt (the AI service lost the camera stream). False when the attempt is closed.
+    public async Task<bool> RecordServerEventAsync(Guid attemptId, ProctoringEventType type, string details, CancellationToken ct)
+    {
+        var attempt = await db.ExamAttempts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == attemptId, ct);
+        if (attempt is null || attempt.Status != AttemptStatus.InProgress)
+            return false;
+        return (await RecordAsync(attempt, type, ProctoringEventSource.Server, null, details, ct)).IsSuccess;
+    }
+
+    private static string Truncate(string value, int length) => value.Length <= length ? value : value[..length];
 
     private async Task<Result<ProctoringStateResponse>> StateAsync(Guid attemptId, bool terminated, CancellationToken ct)
     {
@@ -207,7 +322,7 @@ public sealed class ProctoringService(
     public async Task<Result<IncidentListResponse>> ListIncidentsAsync(IncidentListQuery query, CancellationToken ct)
     {
         var errors = new Dictionary<string, string[]>();
-        Guid? examId = null, attemptId = null;
+        Guid? examId = null, attemptId = null, studentId = null;
         IncidentDecision? decision = null;
         if (query.ExamId is not null)
         {
@@ -218,6 +333,11 @@ public sealed class ProctoringService(
         {
             if (Guid.TryParse(query.AttemptId, out var a)) attemptId = a;
             else errors["attemptId"] = ["attemptId must be an attempt id."];
+        }
+        if (query.StudentId is not null)
+        {
+            if (Guid.TryParse(query.StudentId, out var st)) studentId = st;
+            else errors["studentId"] = ["studentId must be a student id."];
         }
         if (query.Decision is not null)
         {
@@ -234,13 +354,15 @@ public sealed class ProctoringService(
         var rows = OwnIncidents();
         if (examId is { } ex) rows = rows.Where(r => r.Attempt.ExamId == ex);
         if (attemptId is { } at) rows = rows.Where(r => r.Event.AttemptId == at);
+        if (studentId is { } sd) rows = rows.Where(r => r.Attempt.StudentId == sd);
         if (decision is { } de) rows = rows.Where(r => r.Event.Decision == de);
 
         var page = query.Page ?? 1;
         var size = query.PageSize ?? 20;
         var total = await rows.CountAsync(ct);
         var items = await rows.OrderByDescending(r => r.Event.ReceivedAt).ThenBy(r => r.Event.Id).Skip((page - 1) * size).Take(size).ToListAsync(ct);
-        return Result<IncidentListResponse>.Success(new IncidentListResponse([.. items.Select(ToResponse)], page, size, total));
+        var evidence = await EvidenceOfAsync([.. items.Select(i => i.Event.Id)], ct);
+        return Result<IncidentListResponse>.Success(new IncidentListResponse([.. items.Select(i => ToResponse(i, evidence))], page, size, total));
     }
 
     // GET /api/incidents/{id}
@@ -248,8 +370,18 @@ public sealed class ProctoringService(
     {
         if (!Guid.TryParse(incidentId, out var id) || await OwnIncidents().SingleOrDefaultAsync(r => r.Event.Id == id, ct) is not { } row)
             return Result<IncidentResponse>.Failure(IncidentNotFound());
-        return Result<IncidentResponse>.Success(ToResponse(row));
+        return Result<IncidentResponse>.Success(ToResponse(row, await EvidenceOfAsync([row.Event.Id], ct)));
     }
+
+    // Whether the current instructor may see this incident (its exam is one they manage).
+    public async Task<bool> IsOwnIncidentAsync(Guid incidentId, CancellationToken ct) =>
+        await OwnIncidents().AnyAsync(r => r.Event.Id == incidentId, ct);
+
+    private async Task<ILookup<Guid, AiProctoring.IncidentEvidence>> EvidenceOfAsync(List<Guid> incidentIds, CancellationToken ct) =>
+        (await db.AiEvidenceFiles.AsNoTracking().Where(f => incidentIds.Contains(f.ProctoringEventId))
+            .Select(f => new { f.ProctoringEventId, f.Kind, f.Status }).ToListAsync(ct))
+        .OrderBy(f => f.Kind)
+        .ToLookup(f => f.ProctoringEventId, f => new AiProctoring.IncidentEvidence(f.Kind.ToString(), f.Status.ToString()));
 
     // PUT /api/incidents/{id}/decision. Audited. A decision never changes a grade or reopens a terminated attempt.
     public async Task<Result<IncidentResponse>> DecideAsync(string incidentId, IncidentDecisionRequest request, CancellationToken ct)
@@ -318,13 +450,17 @@ public sealed class ProctoringService(
                select new IncidentRow { Event = ev, Attempt = a, StudentName = u.FullName };
     }
 
-    private static IncidentResponse ToResponse(IncidentRow r) =>
+    private static IncidentResponse ToResponse(IncidentRow r, ILookup<Guid, AiProctoring.IncidentEvidence> evidence) =>
         new(r.Event.Id, r.Event.AttemptId, r.Attempt.ExamId, r.Attempt.StudentId, r.StudentName, r.Event.EventType.ToString(), r.Event.Source.ToString(),
             r.Event.ClientOccurredAt, r.Event.ReceivedAt, r.Event.Weight, r.Event.CountedAsWarning, r.Event.Details, r.Event.Decision.ToString(),
             r.Event.DecidedAt, r.Event.DecisionNote)
         {
             Confidence = r.Event.Confidence,
             EvidenceReference = r.Event.EvidenceReference,
+            AiViolationId = r.Event.AiViolationId,
+            AiEventType = r.Event.AiEventType,
+            AiWarningNumber = r.Event.AiWarningNumber,
+            Evidence = [.. evidence[r.Event.Id]],
         };
 
     private async Task<ExamAttempt?> OwnAttemptAsync(string attemptId, CancellationToken ct) =>

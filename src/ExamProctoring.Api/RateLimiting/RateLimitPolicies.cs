@@ -16,6 +16,7 @@ public static class RateLimitPolicies
     public const string AiGenerate = "ai-generate";
     public const string FaceCheck = "face-check";
     public const string LectureUpload = "lecture-upload";
+    public const string AiWebhook = "ai-webhook";
 
     public static IServiceCollection AddApiRateLimiting(this IServiceCollection services)
     {
@@ -37,6 +38,8 @@ public static class RateLimitPolicies
             options.AddPolicy(FaceCheck, context => PerIpPerMinute(context, permitLimit: 10));
             // Lecture files are read in memory (up to 10 MB each).
             options.AddPolicy(LectureUpload, context => PerIpPerMinute(context, permitLimit: 10));
+            // One AI instance reports a few warnings a minute per student; a refused event is retried by the AI service.
+            options.AddPolicy(AiWebhook, context => PerIpPerMinute(context, permitLimit: 600));
         });
 
         return services;

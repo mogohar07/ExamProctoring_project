@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using ExamProctoring.Application.Common;
+using ExamProctoring.Domain.Academics;
 using ExamProctoring.Domain.Audit;
 using ExamProctoring.Domain.Users;
 using ExamProctoring.Infrastructure.Persistence;
@@ -42,7 +43,7 @@ public sealed class StudentAccountAdministrationTests(ApiFactory factory)
         Assert.True(response.Headers.CacheControl?.NoStore);
         var body = await response.Content.ReadAsStringAsync(Ct);
         using var json = JsonDocument.Parse(body);
-        Assert.Equal(["id", "fullName", "email", "role", "academicId", "accountStatus", "initialPassword", "subjectId"],
+        Assert.Equal(["id", "fullName", "email", "role", "academicId", "accountStatus", "initialPassword", "subjectId", "subjectIds"],
             json.RootElement.EnumerateObject().Select(p => p.Name));
         Assert.Equal("Student", json.RootElement.GetProperty("role").GetString());
         Assert.Equal(UniversityEmail(academicId), json.RootElement.GetProperty("email").GetString());
@@ -105,6 +106,47 @@ public sealed class StudentAccountAdministrationTests(ApiFactory factory)
 
         using (await AssertProblemAsync(await PostStudentAsync(admin.AccessToken, Form(NewAcademicId(), NewNationalId(), null, null, null, subjectId: Guid.NewGuid().ToString())),
             HttpStatusCode.NotFound, ErrorCodes.SubjectNotFound)) { }
+    }
+
+    // The form sends subjectId once for each course; the same course twice counts once. One bad course refuses everything.
+    [Fact]
+    public async Task CreateStudent_WithSeveralCourses_EnrollsTheStudentInAllOfThem_OrInNone()
+    {
+        var admin = await _api.AdminLoginAsync();
+        var first = await CreateCourseAsync(admin.AccessToken);
+        var second = await CreateCourseAsync(admin.AccessToken);
+        var archived = await CreateCourseAsync(admin.AccessToken);
+        await using (var arrange = factory.Services.CreateAsyncScope())
+            await arrange.ServiceProvider.GetRequiredService<AppDbContext>().Subjects.Where(s => s.Id == archived)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, SubjectStatus.Archived), Ct);
+        MultipartFormDataContent WithCourses(string academicId, params string[] courses)
+        {
+            var form = Form(academicId, NewNationalId(), null, null, null);
+            foreach (var course in courses)
+                form.Add(new StringContent(course), "subjectId");
+            return form;
+        }
+
+        var response = await PostStudentAsync(admin.AccessToken, WithCourses(NewAcademicId(), $"{first}", $"{second}", $"{first}"));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(first, json.RootElement.GetProperty("subjectId").GetGuid());
+        Assert.Equal([first, second], json.RootElement.GetProperty("subjectIds").EnumerateArray().Select(e => e.GetGuid()));
+        var id = json.RootElement.GetProperty("id").GetGuid();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal(new[] { first, second }.Order(), (await db.SubjectStudents.AsNoTracking().Where(m => m.StudentId == id).Select(m => m.SubjectId).ToListAsync(Ct)).Order());
+
+        var refused = NewAcademicId();
+        using (await AssertProblemAsync(await PostStudentAsync(admin.AccessToken, WithCourses(refused, $"{first}", $"{Guid.NewGuid()}")),
+            HttpStatusCode.NotFound, ErrorCodes.SubjectNotFound)) { }
+        using (await AssertProblemAsync(await PostStudentAsync(admin.AccessToken, WithCourses(refused, $"{first}", $"{archived}")),
+            HttpStatusCode.Conflict, ErrorCodes.SubjectArchived)) { }
+        using (var problem = await AssertProblemAsync(await PostStudentAsync(admin.AccessToken, WithCourses(refused, $"{first}", "not-an-id")),
+            HttpStatusCode.BadRequest, ErrorCodes.ValidationFailed))
+            Assert.True(problem.RootElement.GetProperty("errors").TryGetProperty("subjectId", out _));
+        Assert.False(await db.Users.AnyAsync(u => u.AcademicId == refused, Ct));
     }
 
     // StudentAccounts:InitialPassword = ActivationLink: the student waits in PendingActivation and gets a single-use link,

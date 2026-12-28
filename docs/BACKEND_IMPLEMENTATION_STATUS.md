@@ -192,7 +192,7 @@ Not deployed; the migration is not applied to any real database; nothing committ
 | B8, B9 | Transaction and concurrency | Done. One transaction; the course row is locked first so two imports into the same course run one after the other, and the rows are decided again under the lock. A unique-index collision with another change returns `409 student_import_conflict` and imports nothing. |
 | B10, B12 | Import history | Done. `StudentImportBatches` (course, group, Admin, time, file SHA-256, mode, counts) and `StudentImportRowResults` (row, Academic ID, name, outcome, account, reason; no National ID). `GET /api/admin/subjects/{id}/student-imports`, `GET /api/admin/student-imports/{batchId}`. The preview shows `sameFileImportedAt`. Enrollments record `ImportBatchId`. Audited: `subject.import_students`, `account.create_student` (`source=import`), `account.link_academic_id`. |
 | B11 | Template | Done. `GET /api/admin/students/import/template`: Student Name, Academic ID, National ID, formatted as Text. |
-| U-6, K2 | Admin student creation | Done. `POST /api/admin/students` (multipart): `fullName`, `academicId`, `nationalIdNumber` required; `nationalIdImage`, the college ID pair and `subjectId` optional. Same account rules as the import. `409 duplicate_account` for a taken Academic ID, National ID or email. The response has no password (`academicId`, `accountStatus`, `initialPassword`, `subjectId`). |
+| U-6, K2 | Admin student creation | Done. `POST /api/admin/students` (multipart): `fullName`, `academicId`, `nationalIdNumber` required; `nationalIdImage`, the college ID pair and `subjectId` (repeated for several courses) optional. Same account rules as the import. `409 duplicate_account` for a taken Academic ID, National ID or email. The response has no password (`academicId`, `accountStatus`, `initialPassword`, `subjectId`, `subjectIds`). |
 | U-9, Q12 | Email confirmation | Done. Sign-up queues a confirmation link (`EmailConfirmationTokens`, SHA-256 only, `AccountActivation:TokenHours`, single use, newest link only). `POST /api/auth/confirm-email` (anonymous), `POST /api/auth/confirm-email/resend` (signed in; `409 email_already_confirmed`, `429 email_confirmation_limit` after `AccountActivation:MaxEmailsPerHour`). `/api/auth/me` returns `emailConfirmed`. An Admin email change makes the email unconfirmed and cancels older links. Public sign-up stays (U-1). |
 | C3 | Enrollment status | Done (schema). `SubjectStudents.Status` (`Active`, `Withdrawn`; existing rows `Active`) and `ImportBatchId`. Removing a student still deletes the row; nothing sets `Withdrawn` yet. |
 | — | Configuration | `StudentAccounts` section. Without `UniversityDomain` and `NationalIdHashKey` the import and Admin student creation answer `503 student_accounts_not_configured`; the rest of the API runs. Values that are set are validated at start-up. |
@@ -248,6 +248,29 @@ Problem Details (Phases 1–8).
 |---|---|
 | Collusion report | Done. `GET /api/exams/{id}/collusion` for the instructors who manage the exam, after a published exam has ended (`409 exam_not_ended` before). For each Essay and Code question, every pair of answers is compared with the Jaccard similarity of their 3-word sequences, after normalizing case, punctuation and Arabic letters (diacritics, tatweel, alef/yeh/teh marbuta forms). Pairs at or above `Collusion:ThresholdPercent` (80) are listed, most similar first; answers under `Collusion:MinWords` (15) are skipped. Calculated on request like the integrity report: **no table and no migration**. Advisory only; never shown to students. See `PROCTORING_SETUP.md`. |
 
+## The Examora AI service (2026-12-28)
+
+The AI team rebuilt its service as FastAPI (<https://github.com/AhmedAshraf7007/examora>, commit `952c5f7`). The backend
+only calls it. **Off by default** (`AiProctoring:Enabled`). On staging since 2026-12-28 (migration applied by the owner),
+with the AI service on the owner's computer. Everything about it: `EXAMORA_AI_INTEGRATION.md`.
+
+| Item | Status |
+|---|---|
+| Live identity check before an exam | Done. `POST`/`GET /api/exams/{id}/pre-exam`. The browser sends the camera to the AI service directly; the backend creates the session and reads the result itself. |
+| Monitoring during an exam | Done. `POST /api/attempts/{id}/monitoring`; submit, time up and termination stop it. |
+| Warnings | Done. Signed webhook `POST /api/ai/events`; one warning per AI violation, counted towards the exam's own `warningLimit`. |
+| Evidence | Done. Screenshot and video copied to the private, encrypted store; `GET /api/incidents/{id}/evidence/{kind}` for the exam's instructors, audited. |
+| Missed webhooks, restarts | Done. Active sessions are read about once a minute; a forgotten one is `Lost` and the instructor is alerted. |
+| Number of attempts before the exam | Done (2026-12-28). An Admin sets it: `GET`/`PUT /api/admin/settings` (1 to 10, default 3). Enforced by the backend, because the AI service's own 3 cannot be changed. |
+| Reset of a blocked student | Done. `POST /api/exams/{id}/students/{studentId}/pre-exam/reset`, audited. |
+| Migration `20261228022226_AddAiProctoringSessions` | Additive only. Idempotent script and read-only impact report in `docs/migrations/`. |
+| Migration `20261228225322_AddSystemSettings` | Additive only. Idempotent script and read-only impact report in `docs/migrations/`. Verified on disposable databases only; not applied to a real database yet. |
+
+**Not tested:** a real person in front of a real camera, several students or AI instances at the same time, HTTPS/WSS. The full list is in `EXAMORA_AI_INTEGRATION.md` §9.
+
+Known problem, older than this work and not changed here: deleting an unpublished exam after a student accepted the
+proctoring consent fails with 500, because `FK_ProctoringConsents_Exams_ExamId` does not cascade.
+
 ## Migrations
 
 `20261119192231_AddAccountsAcademicsAndExamAuthoring`, `20261119200034_AddExamAttempts`,
@@ -257,7 +280,9 @@ Problem Details (Phases 1–8).
 `20261205185739_AddInstructorActivationAndCourseResponsibility` (additive, one data step; not applied to a real database
 yet), `20261206091823_AddAcademicIdentityAndImportHistory` (additive only; not applied to a real database yet),
 `20261206141940_AddCourseExamDistribution` (data only; not applied to a real database yet),
-`20261206150709_AddProctoringEvidence` (additive only; not applied to a real database yet). See
+`20261206150709_AddProctoringEvidence` (additive only; not applied to a real database yet),
+`20261228022226_AddAiProctoringSessions` (additive only; applied to staging on 2026-12-28),
+`20261228225322_AddSystemSettings` (additive only; not applied to a real database yet). See
 `DATABASE_MIGRATIONS.md`.
 
 ## Product decisions taken (can be changed)
@@ -342,7 +367,8 @@ No production configuration was changed.
 Run: `dotnet test ExamProctoring.slnx` with `EXAMPROCTORING_TEST_CONNECTION` pointing to a disposable database (the
 integration tests drop and recreate it).
 
-Latest run (2026-12-11, after FR-31): 784 unit tests and 898 integration tests, all passing (before FR-31, after the staging fixes: 773 and 896; after Phase 13: 773 and
+Latest run (2026-12-28, after the attempts setting): 819 unit tests and 943 integration tests, all passing, twice
+(2026-12-28, after the Examora AI service: 814 and 928; 2026-12-11, after FR-31: 784 and 898; before FR-31, after the staging fixes: 773 and 896; after Phase 13: 773 and
 894; after Phase 12: 773
 and 890; after Phase 11: 773 and 885; 2026-12-05,
 after Phase 10: 733 and 874; after baseline Phases 8 and 9 and decision D5: 729 and 841; 2026-12-04, after Phases 8 and 9: 715 and 840; 2026-12-02, after Sprint 1–3 phase 7: 699 and 816; after phase 6:

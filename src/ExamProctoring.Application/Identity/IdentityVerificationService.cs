@@ -19,6 +19,7 @@ public sealed class IdentityVerificationService(
     IAppDbContext db,
     StudentExamService studentExams,
     IFaceVerificationService faces,
+    AiProctoring.IAiProctoringClient aiProctoring,
     ISecretProtector protector,
     IIdentityDocumentStore store,
     IOptions<FaceVerificationOptions> options,
@@ -34,6 +35,12 @@ public sealed class IdentityVerificationService(
             return Failure(new AppError(ErrorCodes.ExamNotFound, "The exam was not found."));
         if (!studentExams.RequiresIdentityCheck(exam))
             return Failure(new AppError(ErrorCodes.IdentityVerificationNotRequired, "This exam does not require identity verification."));
+
+        // With AI proctoring on, identity is checked from the live camera stream (anti-spoofing, a head turn and the face),
+        // never from one photo: a printed photo must not pass.
+        if (aiProctoring.IsEnabled)
+            return Failure(new AppError(ErrorCodes.PreExamRequired,
+                "This server checks identity with the live camera. Start it with POST /api/exams/{id}/pre-exam."));
 
         var now = clock.UtcNow;
         var valid = TimeSpan.FromMinutes(options.Value.VerificationValidMinutes);

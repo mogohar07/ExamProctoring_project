@@ -68,7 +68,12 @@ public class ProctoringEventConfiguration : IEntityTypeConfiguration<ProctoringE
         builder.Property(e => e.DecisionNote).HasMaxLength(ProctoringEvent.NoteMaxLength);
         builder.Property(e => e.Confidence).HasPrecision(4, 3);
         builder.Property(e => e.EvidenceReference).HasMaxLength(ProctoringEvent.EvidenceReferenceMaxLength);
+        builder.Property(e => e.AiViolationId).HasMaxLength(AiEvidenceFile.ViolationIdMaxLength).IsUnicode(false);
+        builder.Property(e => e.AiEventType).HasMaxLength(40).IsUnicode(false);
         builder.HasIndex(e => new { e.AttemptId, e.ReceivedAt });
+        // An AI warning is stored once, however often it arrives (webhook, reconciliation, final result).
+        builder.HasIndex(e => new { e.AiSessionId, e.AiViolationId }).IsUnique().HasFilter("[AiSessionId] IS NOT NULL AND [AiViolationId] IS NOT NULL");
+        builder.HasOne<AiSession>().WithMany().HasForeignKey(e => e.AiSessionId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<ExamAttempt>().WithMany().HasForeignKey(e => e.AttemptId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.DecidedById).OnDelete(DeleteBehavior.Restrict);
     }

@@ -16,7 +16,9 @@ What the backend does for proctoring, how to configure it, and what it cannot do
 
 Event types the website may send: `TabOrWindowSwitch`, `FullscreenExit`, `CopyPasteAttempt`, `ContextMenuAttempt`,
 `ScreenshotKeyPressed`, `NoFaceDetected`, `MultipleFacesDetected`, `LookingAway`, `VoiceDetected`, `CameraOrMicLost`.
-`HeartbeatMissed` is recorded by the server only.
+`HeartbeatMissed` is recorded by the server only, and so are `IdentityMismatch` and `OtherAiWarning` (the Examora AI
+service). With AI proctoring on, the AI service's own warnings are stored as incidents with their screenshot and video:
+see `EXAMORA_AI_INTEGRATION.md`.
 
 ## Configuration (`Proctoring` section)
 
@@ -28,7 +30,7 @@ Event types the website may send: `TabOrWindowSwitch`, `FullscreenExit`, `CopyPa
 | `HeartbeatGraceSeconds` | 60 | Silence before `HeartbeatMissed` (checked every 30 s). |
 | `MediumRiskFrom` / `HighRiskFrom` | 30 / 60 | Integrity score thresholds (score = sum of weights of events not dismissed). |
 | `MaxEventsPerAttempt` | 500 | Events stored per attempt; later events still count as warnings. |
-| `Weights` | Tab/window 3, fullscreen 3, copy/paste 2, context menu 2, screenshot key 2, no face 3, multiple faces 5, looking away 2, voice 3, camera/mic lost 4, heartbeat missed 2 | Weight 0 = stored but neither scored nor a warning. |
+| `Weights` | Tab/window 3, fullscreen 3, copy/paste 2, context menu 2, screenshot key 2, no face 3, multiple faces 5, looking away 2, voice 3, camera/mic lost 4, heartbeat missed 2, identity mismatch 5, other AI warning 2 | Weight 0 = stored but neither scored nor a warning. |
 | `NotWarnings` | `[HeartbeatMissed]` | Types that are scored but do not raise the warning count (a lost heartbeat is often the network). |
 
 The warning limit itself is per exam (`warningLimit`, 1–20; new exams take `Exams:WarningLimit`, default 20).
@@ -48,9 +50,10 @@ Environment variables: `Collusion__ThresholdPercent`, `Collusion__MinWords`, `Co
 - **Detection happens in the browser.** The backend records and enforces what the website reports. A student who changes
   the page's JavaScript can stop events from being sent. The heartbeat makes a page that stops talking visible to the
   instructor, but it cannot prove the page was honest.
-- **No camera or microphone analysis exists in this backend.** `NoFaceDetected`, `MultipleFacesDetected`, `LookingAway` and
-  `VoiceDetected` are accepted only if the website (or a future separate service) detects them. Nothing in the backend
-  receives or stores video, audio or images of the student.
+- **No camera or microphone analysis exists in this backend.** The Examora AI service analyses the camera, when it is
+  turned on (`EXAMORA_AI_INTEGRATION.md`); the backend then stores, encrypted, the screenshot and the short video of each
+  warning and nothing else of the camera. There is no microphone analysis: `VoiceDetected` is accepted only if the website
+  detects it.
 - **"Website only" is based on request headers.** A session opened by logging in from an allowed website origin carries
   `cli=web` in its token, and exam-taking requests must also carry that origin (or be same-origin). Browsers set these
   headers themselves, which stops the mobile app and casual tools, but a determined user with a script can forge headers.

@@ -63,6 +63,7 @@ Names use `__` for nested settings. Values marked *secret* must be new values ma
 | `Proctoring__RequireConsent` | `true` (default). Set `false` only while the React exam page has no consent step. |
 | `CodeExecution__Provider`, `CodeExecution__Judge0__BaseUrl`, `CodeExecution__Judge0__AuthToken` | Optional. `Judge0` and a reachable Judge0 instance. Student code never runs on the API server. Leave `Disabled` otherwise. |
 | `Ai__Provider`, `Ai__Anthropic__ApiKey` | Optional, costs money per call: only with your approval. |
+| `AiProctoring__Enabled` | `false` (default). `true` only once the Examora AI service runs on a public **https/wss** address; then also `AiProctoring__Instances__0__Url`, `AiProctoring__Instances__0__WsUrl`, `AiProctoring__ApiKey` (*secret*) and `AiProctoring__WebhookSecret` (*secret*), and the migration `20261228022226_AddAiProctoringSessions`. See `EXAMORA_AI_INTEGRATION.md`. |
 | `FaceVerification__Provider` | `Disabled` (default). `AiService` only once the AI team's service is reachable over **https** and passed the checks in `AI_SERVICE_CONTRACT.md` §6; then also `AiService__BaseUrl` (https) and `AiService__ApiKey` (*secret*). While Disabled, faces cannot be registered and exams cannot require the identity check. Test photos only, of people who agreed. |
 | `PracticeGeneration__Provider` | Also used by the instructor's "generate questions" (Phase 13). `Disabled` (default): students can upload lectures but not generate practice exams, and instructors get `503 ai_not_configured`. `AiService` once the AI team's question endpoint (`AI_SERVICE_CONTRACT.md` §5) is reachable over **https** (uses `AiService__BaseUrl`/`AiService__ApiKey`). `Anthropic` uses `Ai__Anthropic__ApiKey` and **costs money per generation**: only with your approval. Never switched automatically. |
 | `StudentAccounts__UniversityDomain` | The university email domain used for imported students' accounts, e.g. `sha.edu.eg` (TL-B, U-6). Required for the student import and Admin student creation (otherwise `503 student_accounts_not_configured`). |
@@ -98,8 +99,8 @@ The API never applies migrations itself.
    missing steps, so running it again is safe. *Found on 2026-12-07:* use the database page → **Import SQL** → "Upload SQL
    file" → "Import SQL file" (it handles the script's `GO` lines; the first import took 1 second). SSMS from outside does
    not connect while the database's remote access is off (port 1433 closed), and the panel's Adminer cannot run `GO`.
-3. Check: `SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId` lists all 16 migrations, the last being
-   `20261206150709_AddProctoringEvidence`.
+3. Check: `SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId` lists all 18 migrations, the last being
+   `20261228225322_AddSystemSettings`.
 
 If the staging database already exists with data from an earlier deployment, run each phase's read-only impact report
 in `docs/migrations/` first (Phases 8 to 13) and read `DATABASE_MIGRATIONS.md`: Phase 12 switches every Draft exam to the
